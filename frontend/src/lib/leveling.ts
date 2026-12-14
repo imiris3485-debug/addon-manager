@@ -21,6 +21,12 @@ export interface RouteQuest {
   sub?: boolean
   /** 드랍률이 낮아 느릴 수 있는 퀘스트: 사냥으로 메우는 것보다 낫다고 보고 마지막에 넣은 것 */
   slow?: boolean
+  /** 기록 캐릭터 중 이 퀘스트를 끝낸 수(0 이면 기록에는 없고 경험치가 모자라 채운 퀘스트) */
+  played?: number
+  /** 던전 구간에서, 던전에 들어가기 전에 밖에서 끝내야 하는 선행 퀘스트의 지역 이름 */
+  prep?: string
+  /** 한 번만 들어가서 끝낼 수 있는 던전 퀘스트 */
+  dungeon?: boolean
   /** 정예 퀘스트(현상 수배 등): 혼자 하기 어려울 수 있다 */
   elite?: boolean
 }
@@ -32,6 +38,8 @@ export interface RouteSegment {
   /** 대륙: E 동부 왕국, K 칼림도어. 던전/사냥 구간(gap)에는 없다. */
   cont?: 'E' | 'K'
   name: string
+  /** 구간 안내(하이잘 산 입성 순서 등) */
+  note?: string
   gap?: boolean
   startL: number
   startPct: number
@@ -72,6 +80,8 @@ export interface RouteData {
   generatedAt: string
   /** 계산 기준 종족 */
   race?: string
+  /** 내 캐릭터 기록을 기준으로 만들었으면 기록한 캐릭터 수 */
+  played?: { characters: number; main?: boolean } | null
   /** 처음부터 뺀 지역 이름 */
   excludedZones?: string[]
   /** 거른 퀘스트 수: 비선호 지역(지역 이름별)과 이유별 개수 */

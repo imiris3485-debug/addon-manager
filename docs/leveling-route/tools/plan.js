@@ -13,6 +13,13 @@ const NPC = require('./build/npcs.json');
 const A = (process.env.ADDONS || "C:/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns").replace(/[\/]?$/, '/');
 const r = makeReader(loadToc(A + "QuestieDB/QuestieDB_Forever.toc"));
 
+// 내 캐릭터들이 실제로 한 퀘스트 기록(tools/played.js 가 만든다). 있으면 그 기록을 기준으로 후보를 정한다. NOPLAYED=1 로 끈다.
+const PLAY = (!process.env.NOPLAYED && fs.existsSync(__dirname + '/build/played.json')) ? require('./build/played.json') : null;
+// 기록과 상관없이 전부 쓰는 지역: 노스샤이어(9)·엘윈 숲(12)은 1~10레벨을 채우고(기록 캐릭터가 거치지 않았다), 하이잘 산(616)은 연쇄 지역이라 전부 한다.
+const OPEN_HUB = new Set([9, 12, 616]);
+// 57레벨까지의 기준 캐릭터. 60레벨 캐릭터는 먼저 키워서 동선이 지저분해, 두 번째로 키운 캐릭터(기록이 50~59레벨에서 끝나는 것)의 기록을 기준으로 삼는다.
+// MAIN=번호 로 바꿀 수 있고, 없으면(-1) 모든 캐릭터를 똑같이 본다.
+const MAIN = !PLAY ? -1 : process.env.MAIN !== undefined ? +process.env.MAIN : PLAY.characters.findIndex(c => c.levelMax >= 50 && c.levelMax < 60);
 const START_LEVEL = +(process.env.START || 1);
 const NOFILTER = !!process.env.NOFILTER;           // 비교용: 비선호 지역·느린 퀘스트 필터를 끄고 모든 퀘스트를 쓴다
 const RACE_MASK = +(process.env.RACE || 1);       // 종족 마스크: 1 인간, 4 드워프, 8 나이트 엘프, 64 노움
@@ -32,7 +39,9 @@ const ITEM_RATE = +(process.env.ITEMRATE || 35);      // 좋음: 일반 몹의 �
 const ITEM_RATE_LOW = +(process.env.ITEMRATELOW || 20); // 보통: 이 값 이상 ITEM_RATE 미만. 그 아래는 뺀다
 const OBJ_SPAWNS = +(process.env.OBJSPAWNS || 8);     // 좋음: 오브젝트에서 줍는 퀘스트의 그 오브젝트가 지도에 이만큼 이상(그보다 적으면 보충)
 const KALIMDOR = new Set([331,400,405,406,440,357,15,16,361,490,618,1377,616,493,16651,1657,148,141,17,702,1116,978,987,2079,1216,2361]);
-const contOf = k => KALIMDOR.has(parseInt(k)) ? 'K' : 'E';
+// 칼림도어에 있는 던전(허브 키가 'D:이름')
+const KALIMDOR_DUNGEON = new Set(['줄파락', '마라우돈', '가시덩굴 우리', '가시덩굴 구릉', '와일링 동굴', '성난불길 협곡', '검은심연의 나락', '혈투의 전장']);
+const contOf = k => String(k).startsWith('D:') ? (KALIMDOR_DUNGEON.has(String(k).slice(2)) ? 'K' : 'E') : KALIMDOR.has(parseInt(k)) ? 'K' : 'E';
 
 // Classic 레벨업 필요 경험치(레벨 L → L+1). 포에버 값은 확인하지 못해 클래식 표를 쓴다.
 const XPN = {1:400,2:900,3:1400,4:2100,5:2800,6:3600,7:4500,8:5400,9:6500,10:7600,11:8800,12:10100,13:11400,14:12900,15:14400,16:16000,17:17700,18:19400,19:21300,
@@ -55,6 +64,7 @@ const DUNGEON = {
   1176:'줄파락', 2100:'마라우돈', 1417:'가라앉은 사원', 1477:'가라앉은 사원', 1584:'검은바위 나락', 1583:'검은바위 첨탑', 2557:'혈투의 전장',
   2057:'스칼로맨스', 2017:'스트라솔름', 16550:'가라앉은 도시', 16842:'크롤도크 보루', 16620:'알카즈 섬', 16554:'검은아귀 요새',
   16544:'달라란', 16732:'발굴 현장: 저습지', 16667:'구체자의 정원', 1581:'데드마인', 719:'검은심연의 나락',
+  718:'와일링 동굴', 2437:'성난불길 협곡', 209:'그림자송곳니 성채',
 };
 const RAID_OR_PVP = new Set([2597, 3358, 3277, 2717, 2677, 2159, 3428, 3429, 3456, 1977, 2317, 16941]);
 const CITY = new Set([1519, 1537, 1657]);
@@ -81,9 +91,9 @@ const ZONE_RANGE = {
   9: [1, 8], 12: [1, 16], 40: [9, 24], 38: [9, 24], 148: [10, 24], 44: [14, 30], 10: [18, 36], 11: [19, 34], 331: [17, 34], 267: [19, 36],
   406: [14, 32], 33: [29, 48], 45: [29, 44], 36: [29, 42], 405: [29, 44], 15: [34, 48], 3: [34, 48], 8: [34, 46], 16591: [34, 47], 400: [24, 44],
   440: [39, 54], 47: [39, 54], 357: [43, 54], 51: [42, 54], 361: [44, 58], 490: [47, 58], 16: [44, 58], 46: [49, 60], 28: [49, 60], 618: [52, 60],
-  139: [52, 60], 616: [54, 60], 16651: [39, 54],
+  139: [52, 60], 616: [57, 60], 16651: [39, 54],
 };
-const inRange = (id, lvl) => { const r = ZONE_RANGE[id]; return !r || (lvl >= r[0] && lvl <= r[1]); };
+const inRange = (id, lvl) => { const r = PLAYED_RANGE[id] || ZONE_RANGE[id]; return !r || (lvl >= r[0] && lvl <= r[1]); };
 
 // NPC info (rank, spawns) for objective creatures
 const npcCache = {};
@@ -207,6 +217,40 @@ function itemSource(itemId) {
   if (objDrops && objDrops.length) return { src: 'object', spawns: objDrops.reduce((n, o) => n + objectSpawnCount(o), 0) };
   return { src: 'other' };   // 상점·제작·전달받는 아이템 등 출처를 알 수 없다
 }
+// ---- 던전 퀘스트: 한 번만 들어가서 끝낼 수 있는 것만 동선에 넣는다.
+// 던전 안에서 받아 던전 안에서 끝내거나(목표가 던전 안), 밖에서 받아 던전에서 목표를 채우고 밖에서 돌려주는 퀘스트는 한 번 가면 끝난다.
+// 같은 던전의 선행 퀘스트를 던전 밖에서 돌려줘야 다음 퀘스트가 열리는 연쇄는 두 번 가야 하므로 뺀다.
+const QID = new Map(Q.map(q => [q.id, q]));
+const dzCache = new Map();
+/** 퀘스트가 속한 던전의 지역 ID(없으면 0). 지역 퀘스트라도 던전 태그가 붙은 것은 목표 몹이 있는 던전을 찾는다. */
+function dzOf(q) {
+  if (dzCache.has(q.id)) return dzCache.get(q.id);
+  let r = 0;
+  if (DUNGEON[q.zone]) r = q.zone;
+  else if (TAG[q.id] === TAG_DUNGEON) {
+    for (const c of objectivesOf(q).creatures) { for (const z of Object.keys(spawnsOf(c[0]))) if (DUNGEON[z]) { r = +z; break; } if (r) break; }
+  }
+  dzCache.set(q.id, r); return r;
+}
+const srCache = new Map();
+// 검은바위 나락 치안대장 윈저 연쇄(윈저 → 실망 → 꼬깃꼬깃한 쪽지 → 잔존하는 희망)는 "탈옥!"(4322) 앞까지 넣기로 정했다.
+// 중간에 던전 밖에서 돌려주는 단계가 있어 원칙상 두 번 들어가지만 예외로 한 번에 끝내는 것으로 본다.
+const FORCE_SINGLE = new Set([4241, 4242, 4264, 4282]);
+function singleRun(q) {
+  if (FORCE_SINGLE.has(q.id)) return true;
+  if (srCache.has(q.id)) return srCache.get(q.id);
+  srCache.set(q.id, true);            // 순환 방지
+  const dz = dzOf(q);
+  let ok = !!dz;
+  for (const id of [...(q.preGroup || []), ...(q.preSingle || []), ...(q.parent ? [q.parent] : [])]) {
+    if (!ok) break;
+    const pq = QID.get(id);
+    if (!pq || dzOf(pq) !== dz) continue;
+    const endsInside = !(pq.endNpc && pq.endNpc.length) || pq.endNpc.some(n => spawnsOf(n)[dz]);
+    if (!endsInside || !singleRun(pq)) ok = false;
+  }
+  srCache.set(q.id, ok); return ok;
+}
 function classify(q, noData = false) {
   if (TAG[q.id] === TAG_ESCORT || (q.flags & 1)) return { ok: false, reason: 'escort' };
   const { creatures, objects, items } = objectivesOf(q);
@@ -251,20 +295,27 @@ const supplement = { noData: 0, unknownDrop: 0, scarceObject: 0, noSource: 0, sl
 // 필터로 뺀 퀘스트. 이 퀘스트를 선행으로 요구하는 뒤 퀘스트는 받을 수 없으므로 함께 빠진다.
 const REMOVED = new Set();
 const HUBNAME = k => k === '33N' ? '가시덤불 골짜기 북부' : k === '33S' ? '가시덤불 골짜기 남부' : k.startsWith('D:') ? k.slice(2) : ZN[k];
+// 이 퀘스트부터는 동선에 넣지 않는다(뒤에 이어지는 퀘스트도 함께 빠진다).
+// 4322 탈옥!: 검은바위 나락 치안대장 윈저 연쇄는 이 퀘스트 앞까지만 넣는다.
+const CHAIN_STOP = new Set([4322]);
 for (const q of Q) {
   const rec = DIAGZ.has(q.zone) ? (REC[q.id] = { name: q.en, ko: q.name, lvl: q.lvl, req: q.req, zone: q.zone, st: '' }) : null;
   const skip = why => { if (rec) rec.st = why; };
+  if (CHAIN_STOP.has(q.id)) { REMOVED.add(q.id); skip('연쇄 끝'); continue; }
   if (!isMyRace(q) || q.classes || q.skill || (q.special & 1) || q.minRep) { skip(!isMyRace(q) ? '다른 종족' : q.classes ? '직업 전용' : q.skill ? '전문기술' : (q.special & 1) ? '반복' : '평판 조건'); continue; }
   if (q.lvl < 1 || q.lvl > 60 || badName(q.name) || badName(q.en)) { skip('레벨/이름'); continue; }
   if (RAID_OR_PVP.has(q.zone) || q.zone < 0) { skip('공격대/전장'); continue; }
-  const hub = hubOf(q); if (!hub) { skip('지역 못 찾음'); continue; }
+  let hub = hubOf(q); if (!hub) { skip('지역 못 찾음'); continue; }
   if (hub.kind === 'zone' && SKIP_HUB.has(hub.id)) { skip('시작 지역 제외'); continue; }
+  { const dz = dzOf(q); if (dz && hub.kind === 'zone') hub = { kind: 'dungeon', name: DUNGEON[dz] }; }
   q.baseXP = q.xp && q.xp.xp > 0 ? q.xp.xp : estXP(q.lvl);
   q.xpEstimated = !(q.xp && q.xp.xp > 0);
   q.hub = hub;
   // 필드 정예 퀘스트는 현상 수배처럼 혼자 할 수 있는 것이 섞여 있어 모두 동선에 넣는다. 던전 퀘스트만 따로 보여 준다.
   const eo = hub.kind === 'dungeon' ? 'dungeon' : eliteOf(q);
   q.elite = eo === 'dungeon' ? 'dungeon' : false;
+  // 한 번에 끝낼 수 있는 던전 퀘스트는 동선에 넣는다(던전 안 몹·보스를 잡는 일이라 드랍률은 따지지 않는다)
+  if (q.elite === 'dungeon' && singleRun(q)) { q.elite = false; q.dungeon = true; }
   q.eliteMark = eo === true;
   if (hub.kind === 'zone') {
     let key = String(hub.id);
@@ -275,21 +326,75 @@ for (const q of Q) {
   if (!q.elite) {
     if (NOFILTER) {
       q.kind = 'any'; q.tier = 1;      // 비교용: 필터 없이 모든 퀘스트를 쓴다
+    } else if (q.dungeon) {
+      const o = objectivesOf(q);
+      if (PLAY && !PLAY.quests[q.id]) { skip('기록 없음(던전)'); continue; }
+      q.kind = o.creatures.length ? 'kill' : o.items.length ? 'item' : o.objects.length ? 'object' : 'talk'; q.tier = 1;
+      if (PLAY) q.played = PLAY.quests[q.id].chars.length;
+    } else if (PLAY) {
+      if (hub.kind === 'zone' && EXCLUDE_ZONE.has(hub.id)) { const n = ZN[hub.id]; filtered.zone[n] = (filtered.zone[n] || 0) + 1; REMOVED.add(q.id); skip('제외 지역'); continue; }
+      const open = hub.kind === 'zone' && OPEN_HUB.has(hub.id);
+      const pl = PLAY.quests[q.id];
+      // 기록이 없는 퀘스트는 기록 있는 퀘스트로 경험치가 모자랄 때만 채우는 3순위로 둔다(호위 같은 느린 퀘스트는 뺀다)
+      let c = classify(q, hub.kind === 'zone' && NODATA_ZONE.has(hub.id));
+      if (!c.ok) {
+        if (!pl) { filtered[c.reason]++; REMOVED.add(q.id); skip('거름:' + c.reason); continue; }
+        c = { ok: true, kind: 'kill', tier: 2 };        // 호위 등: 직접 했던 것이라 보충으로 둔다
+      }
+      q.kind = c.kind; q.drop = c.drop;
+      if (pl) {
+        q.played = pl.chars.length;
+        if (MAIN >= 0) {
+          // 기준 캐릭터가 지나간 레벨의 퀘스트는 기준 캐릭터가 했으면 1순위, 다른 캐릭터만 했으면 2순위. 기준 캐릭터가 거치지 않은 낮은 레벨은 아무나 했으면 1순위.
+          const m = PLAY.characters[MAIN];
+          const inMain = q.lvl >= m.levelMin - 2 && q.lvl <= m.levelMax + 2;
+          q.tier = open ? c.tier : (!inMain || pl.chars.includes(MAIN)) ? 1 : 2;
+        } else {
+          // 그 퀘스트 레벨을 지나간 기록 캐릭터 중 절반 이상이 했으면 공통 코스(1순위), 아니면 일부만 한 것(2순위, 보충)
+          const elig = PLAY.characters.filter(ch => q.lvl >= ch.levelMin - 2 && q.lvl <= ch.levelMax + 2).length;
+          const rate = pl.chars.length / Math.max(1, elig);
+          q.tier = open ? c.tier : (rate >= 0.5 ? 1 : 2);
+        }
+      } else { q.played = 0; q.tier = open ? c.tier : 3; }
     } else {
       if (hub.kind === 'zone' && EXCLUDE_ZONE.has(hub.id)) { const n = ZN[hub.id]; filtered.zone[n] = (filtered.zone[n] || 0) + 1; REMOVED.add(q.id); skip('제외 지역'); continue; }
       const c = classify(q, hub.kind === 'zone' && NODATA_ZONE.has(hub.id));
       if (!c.ok) { filtered[c.reason]++; REMOVED.add(q.id); skip('거름:' + c.reason); continue; }
       q.kind = c.kind; q.drop = c.drop; q.tier = c.tier;
     }
-    if (hub.kind === 'zone' && ALT_ZONE.has(hub.id)) q.alt = true;
+    if (hub.kind === 'zone' && ALT_ZONE.has(hub.id) && !PLAY) q.alt = true;     // 기록 기준에서는 가는 지역을 기록이 정한다
   }
   const dk = q.hubKey + '|' + q.name + '|' + q.lvl;
-  if (SEEN.has(dk)) { DUPS.set(q.id, SEEN.get(dk)); skip('같은 이름 중복'); continue; }
+  if (SEEN.has(dk)) {
+    // 이름·레벨이 같아도 서로 선행 관계면 연쇄의 다른 단계다(예: 타우리산 폐허 3702 → 3701). 중복으로 합치면 자기 자신이 선행이 되어 막힌다.
+    const sq = QID.get(SEEN.get(dk));
+    const linked = sq && [...(sq.preGroup || []), ...(sq.preSingle || [])].includes(q.id) || [...(q.preGroup || []), ...(q.preSingle || [])].includes(SEEN.get(dk));
+    if (!linked) { DUPS.set(q.id, SEEN.get(dk)); skip('같은 이름 중복'); continue; }
+  }
   if (rec) rec.st = q.elite ? '정예/던전' : '후보(tier' + q.tier + (q.alt ? ',대안' : '') + ')';
   SEEN.set(dk, q.id);
   C.push(q);
 }
 const byId = Object.fromEntries(C.map(q => [q.id, q]));
+const PLAYED_RANGE = {};
+if (PLAY) {
+  const lv = {}, lvMain = {};
+  for (const q of C) {
+    const pl = PLAY.quests[q.id];
+    if (!pl || q.elite || q.dungeon || q.hubKey.startsWith('D:')) continue;
+    const id = parseInt(q.hubKey);
+    (lv[id] = lv[id] || []).push(...pl.levels.filter(Boolean));
+    if (MAIN >= 0) { const k = pl.chars.indexOf(MAIN); if (k >= 0 && pl.levels[k]) (lvMain[id] = lvMain[id] || []).push(pl.levels[k]); }
+  }
+  for (const [id, all] of Object.entries(lv)) {
+    if (all.length < 8 || OPEN_HUB.has(+id)) continue;
+    // 기준 캐릭터의 레벨만으로 구간을 잡는다(기록이 8개 미만이면 모든 캐릭터). 기준 캐릭터가 거치지 않은 낮은 레벨은 다른 캐릭터의 시작 레벨을 쓴다.
+    const a = (lvMain[id] && lvMain[id].length >= 8 ? lvMain[id] : all).slice().sort((x, y) => x - y);
+    const allMin = Math.min(...all);
+    const lo = MAIN >= 0 && allMin < PLAY.characters[MAIN].levelMin ? allMin : a[0], hi = a[Math.floor(a.length * 0.9)];
+    PLAYED_RANGE[id] = [Math.max(1, lo - 2), Math.min(60, hi + 3)];    // 처음 시작한 레벨부터 대부분(90%) 끝낸 레벨까지, 앞뒤로 여유
+  }
+}
 if (process.env.DIAG) {
   const band = l => Math.min(5, Math.floor((l - 1) / 10));      // 1-10, 11-20, ... 51-60
   const mk = () => [0, 0, 0, 0, 0, 0];
@@ -336,17 +441,91 @@ function simulateVisit(hubKey) {
   const save = { L, into, total, done: new Set(done), blocked: new Set(blocked) };
   const list = [];
   let xp = 0;
+  let cur = -1;          // 하이잘 산: 지금까지 간 길의 위치. 한 방향(입구 → 정상)으로만 나아가고, 선행이 풀려 뒤로 가야 할 때만 되돌아온다
   for (;;) {
-    const av = available(hubKey, L).sort((a, b) => a.lvl - b.lvl);
+    let av = available(hubKey, L);
+    if (PREP[hubKey]) av = av.concat(C.filter(q => PREP[hubKey].has(q.id) && !done.has(q.id) && !blocked.has(q.id) && q.req <= L && prereqOK(q)));   // 던전 앞 준비 퀘스트
+    av = hubKey === '616' ? av.sort((a, b) => (pathP(a) >= cur - 1e-9 ? 0 : 10) + pathP(a) - ((pathP(b) >= cur - 1e-9 ? 0 : 10) + pathP(b)) || a.lvl - b.lvl) : av.sort((a, b) => a.lvl - b.lvl);
+    // 57레벨부터는 하이잘 산으로 들어간다: 다른 지역 방문이 57을 넘어서 이어지지 않게 끊는다
+    if (PLAY && L >= 57 && hubKey !== '616' && available('616', L).length > 0) break;
     if (!av.length || L >= 60) break;
-    for (const q of av) { if (done.has(q.id) || blocked.has(q.id)) continue; const g = xpFor(q, L); list.push({ q, g, at: L }); xp += g; gain(Math.round(g * (1 + killOf(q)))); finish(q); }
+    for (const q of av) {
+      if (PLAY && L >= 57 && hubKey !== '616' && available('616', L).length > 0) break;     // 57이 되면 하이잘로 간다
+      if (done.has(q.id) || blocked.has(q.id)) continue; const g = xpFor(q, L); list.push({ q, g, at: L }); xp += g; gain(Math.round(g * (1 + killOf(q)))); finish(q);
+      if (hubKey === '616') { cur = Math.max(cur, pathP(q)); break; }     // 하나 하고 나서 다음에 할 수 있는 것을 다시 고른다
+    }
   }
   const res = { hubKey, list, xp, endL: L, endInto: into };
   L = save.L; into = save.into; total = save.total; done.clear(); save.done.forEach(x => done.add(x)); blocked.clear(); save.blocked.forEach(x => blocked.add(x));
   return res;
 }
 
-const hubs = [...new Set(C.filter(q => q.hub.kind === 'zone').map(q => q.hubKey))];
+// ---- 하이잘 산: 여명의 설원에서 넘어와 동굴 입구에서 시작해 영원의 정상까지 이동하며 퀘스트를 받고 수행한다.
+// 기록 캐릭터가 실제로 한 순서(입구 → 남쪽 → 중앙 → 서쪽)를 길의 뼈대로 삼고, 기록에 없는 퀘스트는 가장 가까운 뼈대 퀘스트 자리에 끼운다.
+// 영원의 정상(69,50) 근처의 기록 없는 퀘스트는 마지막에 둔다. 같은 연쇄는 선행 조건이 순서를 맞춘다.
+const SUMMIT = [69.5, 50.5];
+const hyjalPos = q => {
+  for (const list of [q.startNpc, q.endNpc]) for (const id of (list || [])) { const sp = spawnsOf(id)[616]; if (sp && sp[0]) return [sp[0][0], sp[0][1]]; }
+  return null;
+};
+const hyjal = C.filter(q => q.hubKey === '616' && !q.elite);
+if (hyjal.length) {
+  const anchored = [];
+  if (PLAY) {
+    // 캐릭터마다 하이잘 퀘스트를 한 순서를 0~1 로 바꿔 평균
+    const per = PLAY.characters.map(() => []);
+    for (const q of hyjal) { const pl = PLAY.quests[q.id]; if (pl) pl.chars.forEach((ci, k) => { if (pl.order[k] !== undefined) per[ci].push({ q, o: pl.order[k] }); }); }
+    const acc = new Map();
+    per.forEach(list => { list.sort((a, b) => a.o - b.o); list.forEach((x, i) => { const v = list.length > 1 ? i / (list.length - 1) : 0.5; const a = acc.get(x.q.id) || []; a.push(v); acc.set(x.q.id, a); }); });
+    for (const q of hyjal) { const a = acc.get(q.id); const pos = hyjalPos(q); if (a && pos) { q.pathP = a.reduce((x, y) => x + y, 0) / a.length; anchored.push({ q, pos }); } }
+  }
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  for (const q of hyjal) {
+    if (q.pathP !== undefined) continue;
+    const pos = hyjalPos(q);
+    if (pos && dist(pos, SUMMIT) <= 4) q.pathP = 1 + q.lvl / 1000;                 // 영원의 정상: 마지막
+    else if (pos && anchored.length) { let best = null; for (const a of anchored) { const d = dist(pos, a.pos); if (!best || d < best.d) best = { d, p: a.q.pathP }; } q.pathP = best.p + 0.001; }
+  }
+  // 위치를 모르는 퀘스트는 선행 퀘스트 바로 뒤, 없으면 레벨 순으로 가운데에 둔다
+  for (let pass = 0; pass < 4; pass++) for (const q of hyjal) {
+    if (q.pathP !== undefined) continue;
+    const pre = [...(q.preGroup || []), ...(q.preSingle || [])].map(id => byId[DUPS.get(id) ?? id]).filter(x => x && x.pathP !== undefined);
+    if (pre.length) q.pathP = Math.max(...pre.map(x => x.pathP)) + 0.0005; else if (pass === 3) q.pathP = 0.5 + q.lvl / 1000;
+  }
+}
+const pathP = q => q.pathP ?? 0.5;
+const hubs = [...new Set(C.filter(q => !q.elite).map(q => q.hubKey))];
+// 던전은 밖에서 할 수 있는 선행 퀘스트를 모두 끝내고, 그 던전의 퀘스트를 전부 받을 수 있게 됐을 때 한 번만 들어간다(마지막 수단에서만 예외)
+// 끝내 할 수 없는 퀘스트(선행이 빠졌거나 두 번 들어가야 하는 던전 퀘스트)는 "전부"에서 뺀다
+const deadMemo = new Map();
+function neverDoable(q) {
+  if (deadMemo.has(q.id)) return deadMemo.get(q.id);
+  deadMemo.set(q.id, false);
+  const bad = id => { const k = DUPS.get(id) ?? id; if (REMOVED.has(k)) return true; const o = byId[k]; return !!o && (o.elite || neverDoable(o)); };
+  const pg = q.preGroup || [], ps = q.preSingle || [];
+  const r = pg.some(bad) || (ps.length > 0 && ps.every(bad)) || (q.parent ? bad(q.parent) : false);
+  deadMemo.set(q.id, r); return r;
+}
+// 던전 퀘스트의 선행 퀘스트 중 던전 밖(다른 지역·도시)에서 하는 것. 던전에 가기 전에 모두 끝내는 것이 원칙이라 던전 방문 앞에 함께 넣는다.
+const PREP = {};
+for (const q of C) {
+  if (q.elite || !q.hubKey.startsWith('D:')) continue;
+  const set = PREP[q.hubKey] = PREP[q.hubKey] || new Set();
+  const stack = [q];
+  const seen = new Set();
+  while (stack.length) {
+    const c = stack.pop();
+    for (const id of [...(c.preGroup || []), ...(c.preSingle || []), ...(c.parent ? [c.parent] : [])]) {
+      const k = DUPS.get(id) ?? id; const o = byId[k];
+      if (!o || seen.has(k) || o.elite) continue;
+      seen.add(k);
+      if (o.hubKey !== q.hubKey && !neverDoable(o)) set.add(k);
+      stack.push(o);
+    }
+  }
+}
+const HUB_TOTAL = {};
+for (const q of C) if (!q.elite && !neverDoable(q) && q.req <= 58) HUB_TOTAL[q.hubKey] = (HUB_TOTAL[q.hubKey] || 0) + 1;   // 58 넘는 req 는 끝에 가서야 받는다
 const segments = [];
 let prev = process.env.PREV || '9';
 let tier2Segments = 0, tier3Segments = 0;
@@ -357,14 +536,30 @@ function chooseVisit() {
   for (const h of hubs) {
     if (!inRange(parseInt(h), L)) continue;
     const v = simulateVisit(h);
-    const minVisit = maxTier >= 2 ? (h === prev ? 2 : 5) : baseMin;
+    const minVisit = h.startsWith('D:') ? 1 : maxTier >= 2 ? (h === prev ? 2 : 5) : baseMin;   // 던전은 퀘스트가 적어 3개부터
     if (v.list.length < minVisit) continue;
+    if (process.env.DIAGD === h && maxTier === 1 && !globalThis.__dd?.has(L)) {   // 디버그: 이 던전 방문이 왜 안 되는지
+      (globalThis.__dd = globalThis.__dd || new Set()).add(L);
+      const miss = C.filter(q => q.hubKey === h && !done.has(q.id) && !neverDoable(q) && q.req <= 58 && !v.list.some(x => x.q.id === q.id));
+      console.log('DIAGD L', L, '방문(던전만)', v.list.filter(x => x.q.hubKey === h).length, '/ 전체', HUB_TOTAL[h], '못 하는 것:', miss.map(q => q.en + '(req' + q.req + ',lvl' + q.lvl + (prereqOK(q) ? '' : ',선행') + ')').join('; '));
+    }
+    if (h.startsWith('D:') && maxTier < 4 && v.list.filter(x => x.q.hubKey === h).length < C.filter(q => q.hubKey === h && !q.elite && !done.has(q.id) && !blocked.has(q.id) && !neverDoable(q) && q.req <= 58).length) continue;   // 아직 안 한 던전 퀘스트를 전부 한 번에 할 수 있을 때만
     if (v.xp / v.list.length < 0.55 * estXP(L)) continue; // mostly gray leftovers: not worth the trip
     v.score = v.xp / (v.list.length + (h === prev ? 0 : TRAVEL_K) + (prev && contOf(prev) !== contOf(h) ? CONT_K : 0));
     v.avgLvl = v.list.reduce((a, x) => a + x.q.lvl, 0) / v.list.length;
     visits.push(v);
   }
   if (!visits.length) return null;
+  // 57레벨부터는 여명의 설원에서 하이잘 산으로 넘어가 거기서 끝까지 간다
+  const hj = visits.find(v => v.hubKey === '616');
+  if (PLAY && L >= 57 && hj) return hj;
+  // 하이잘 산 바로 앞은 여명의 설원: 54레벨부터 여명의 설원 퀘스트가 있으면 거기서 올라가 57에 넘어간다
+  const ws = visits.find(v => v.hubKey === '618');
+  if (PLAY && L >= 54 && L < 57 && ws) return ws;
+  // 던전은 퀘스트가 전부 열려 한 번에 끝낼 수 있게 된 때(위에서 걸렀다)가 곧 가야 할 때라서, 다른 지역보다 먼저 간다.
+  // 그렇지 않으면 경험치가 큰 지역(하이잘 산 등) 때문에 60 레벨이 먼저 차서 고레벨 던전을 못 간다.
+  const dv = visits.filter(v => v.hubKey.startsWith('D:'));
+  if (dv.length) return dv.sort((a, b) => a.avgLvl - b.avgLvl)[0];
   const top = Math.max(...visits.map(v => v.score));
   const DENS = +(process.env.DENS || 0.7);
   // among visits that are efficient enough, do the lowest-level content first (before it turns gray)
@@ -374,7 +569,8 @@ function chooseVisit() {
 }
 while (L < 60) {
   let best = null, usedTier = 1;
-  for (const t of [1, 2, 3]) { maxTier = t; best = chooseVisit(); if (best) { usedTier = t; break; } }
+  // 4단계는 마지막 수단이다: 던전 퀘스트가 다 열리지 않았어도 들어간다
+  for (const t of [1, 2, 3, 4]) { maxTier = t; best = chooseVisit(); if (best) { usedTier = t; break; } }
   if (!best) {
     maxTier = 1;
     // gap: no worthwhile solo questing -> dungeons / grinding for one level
@@ -385,12 +581,12 @@ while (L < 60) {
   }
   const startL = L, startInto = into;
   if (usedTier >= 2) tier2Segments++;
-  if (usedTier === 3) tier3Segments++;
+  if (usedTier >= 3) tier3Segments++;
   maxTier = usedTier;
   for (const { q, g } of best.list) { gain(Math.round(g * (1 + killOf(q)))); finish(q); }
   maxTier = 1;
-  segments.push({ hub: best.hubKey, cont: contOf(best.hubKey), name: HUBNAME(best.hubKey), startL, startPct: Math.round(100 * startInto / XPN[startL]), endL: L, endPct: L >= 60 ? 0 : Math.round(100 * into / XPN[L]), xp: best.xp,
-    quests: best.list.map(({ q, g, at }) => ({ id: q.id, name: q.name, lvl: q.lvl, req: q.req, xp: g, est: q.xpEstimated, at, kind: q.kind, ...(q.tier >= 2 || q.alt ? { sub: true } : {}), ...(q.tier === 3 ? { slow: true } : {}), ...(q.eliteMark ? { elite: true } : {}), ...(q.drop !== undefined ? { drop: q.drop } : {}) })) });
+  segments.push({ ...(best.hubKey === '616' ? { note: '여명의 설원에서 하이잘 산으로 넘어와 동굴 입구에서 시작해 영원의 정상까지 이동하면서 퀘스트를 받고 수행합니다. 목록은 이동 순서입니다.' } : {}), hub: best.hubKey, cont: contOf(best.hubKey), name: HUBNAME(best.hubKey), startL, startPct: Math.round(100 * startInto / XPN[startL]), endL: L, endPct: L >= 60 ? 0 : Math.round(100 * into / XPN[L]), xp: best.xp,
+    quests: best.list.map(({ q, g, at }) => ({ id: q.id, name: q.name, lvl: q.lvl, req: q.req, xp: g, est: q.xpEstimated, at, kind: q.kind, ...(q.tier >= 2 || q.alt ? { sub: true } : {}), ...(q.tier === 3 ? { slow: true } : {}), ...(q.eliteMark ? { elite: true } : {}), ...(q.dungeon ? { dungeon: true } : {}), ...(q.played !== undefined && PLAY ? { played: q.played } : {}), ...(q.hubKey !== best.hubKey ? { prep: HUBNAME(q.hubKey) } : {}), ...(q.drop !== undefined ? { drop: q.drop } : {}) })) });
   prev = best.hubKey;
   if (segments.length > 400) break;
 }
@@ -416,7 +612,7 @@ for (const o of Object.values(overview)) { o.lv.sort((a, b) => a - b); o.p10 = o
 
 const kinds = {};
 for (const s of segments) for (const q of s.quests) kinds[q.kind] = (kinds[q.kind] || 0) + 1;
-const result = { generatedAt: new Date().toISOString(), source: { questieDB: (fs.readFileSync(A + 'QuestieDB/QuestieDB_Forever.toc', 'utf8').match(/## Version: (.+)/) || [])[1] || null },
+const result = { generatedAt: new Date().toISOString(), played: PLAY ? { characters: PLAY.characters.length, main: MAIN >= 0 } : null, source: { questieDB: (fs.readFileSync(A + 'QuestieDB/QuestieDB_Forever.toc', 'utf8').match(/## Version: (.+)/) || [])[1] || null },
   race: 'human',
   params: { START_LEVEL, LEVEL_AHEAD, TRAVEL_K, KILL: KILL_ALL ?? KILL_BY_KIND.kill, KILL_TALK: KILL_ALL ?? KILL_BY_KIND.talk, KILL_OBJECT: KILL_ALL ?? KILL_BY_KIND.object, MIN_VISIT, DENS: +(process.env.DENS || 0.7), CLVL: +(process.env.CLVL || 6), ITEM_RATE, ITEM_RATE_LOW, OBJ_SPAWNS },
   excludedZones: [...EXCLUDE_ZONE].map(id => ZN[id]),
@@ -467,4 +663,9 @@ if (DIAGZ.size) {
     for (const [k, v] of Object.entries(cnt).sort((a, b) => b[1] - a[1])) console.log('  ', String(v).padStart(4), k);
     const lv = {}; for (const [, r] of list) lv[r.lvl] = (lv[r.lvl] || 0) + 1; console.log('   레벨 분포', JSON.stringify(lv));
   }
+}
+// 디버그: DIAGQ=3702,3701 처럼 퀘스트 ID 를 주면 최종 상태를 보여 준다
+if (process.env.DIAGQ) for (const id of process.env.DIAGQ.split(',').map(Number)) {
+  const q = byId[id];
+  console.log('DIAGQ', id, q ? `${q.en} hub=${q.hubKey} tier=${q.tier} elite=${q.elite} dungeon=${q.dungeon} alt=${q.alt} done=${done.has(id)} neverDoable=${neverDoable(q)} prereqOK=${prereqOK(q)} PREP=${Object.entries(PREP).filter(([, v]) => v.has(id)).map(([k]) => k)}` : `없음 REMOVED=${REMOVED.has(id)} dup=${DUPS.get(id)}`);
 }

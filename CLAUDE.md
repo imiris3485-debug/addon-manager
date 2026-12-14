@@ -48,6 +48,7 @@
 
 ## 레벨링 동선 (`/leveling`)
 - 얼라이언스 인간 1→60 레벨업 동선을 보여 주는 화면. 오래 걸리는 퀘스트(드랍률 낮은 수집, 호위, 정예)와 비선호 지역(실리더스, 저주받은 땅 등)은 계산에서 뺀다(기준은 README). 데이터는 QuestieDB 에서 미리 계산한 정적 파일이고 서버 API·DB 는 쓰지 않는다. 생성 방법·계산 가정·데이터 구조는 `docs/leveling-route/README.md`.
+- **내 캐릭터 기록 기준**: `node tools/played.js` 가 PC 의 Questie 저장 파일(캐릭터별 완료 퀘스트·journey)을 읽어 `tools/build/played.json`(커밋 금지, 이름·시각 없음)으로 줄이고, `plan.js` 는 그것이 있으면 기록 캐릭터가 한 퀘스트를 후보로 쓴다. 1~10레벨은 노스샤이어·엘윈 숲, 57레벨부터는 여명의 설원 → 하이잘 산(동굴 입구 → 영원의 정상 순서). 개인 기록은 저장소·화면에 올리지 않는다(퀘스트별 개수만). 자세한 규칙은 README 의 "내 캐릭터 기록 기준".
 - 원본은 `docs/leveling-route/data/route.json`, 화면이 읽는 사본은 `frontend/src/data/leveling-route.json`(Docker 가 `frontend/` 만 복사해 빌드하므로 사본을 둔다). `npm run dev`/`build` 직전에 `scripts/sync-leveling.mjs` 가 원본이 있으면 사본을 덮어쓰므로 **원본을 고치면 사본도 함께 커밋한다**. 데이터는 화면을 열 때만 따로 내려받는다(동적 import).
 - 퀘스트 "완료" 표시는 이 PC 의 `localStorage`(퀘스트 ID)에만 저장한다. 저장하지 못해도 화면은 정상이어야 한다.
 - 데이터가 Questie/QuestieDB(**GPL-3.0**)에서 나왔으므로 화면 맨 아래의 출처 표기를 지우지 않는다.
