@@ -17,6 +17,22 @@ const r = makeReader(loadToc(A + "QuestieDB/QuestieDB_Forever.toc"));
 const PLAY = (!process.env.NOPLAYED && fs.existsSync(__dirname + '/build/played.json')) ? require('./build/played.json') : null;
 // 기록과 상관없이 전부 쓰는 지역: 노스샤이어(9)·엘윈 숲(12)은 1~10레벨을 채우고(기록 캐릭터가 거치지 않았다), 하이잘 산(616)은 연쇄 지역이라 전부 한다.
 const OPEN_HUB = new Set([9, 12, 616]);
+// 2단계 계산: ① 선정(SELECT=1): 기록 기준으로 동선에 넣을 퀘스트 집합을 정해 data/quest-set.json 에 저장한다.
+// ② 배치(기본): 그 집합을 고정하고 수행 순서·시점만 다시 짠다. 퀘스트는 적정 레벨에 하고, 던전도 마찬가지로 배치하며, 지역 이동을 줄이는 것이 목표다.
+// SET=파일 로 집합 파일을 바꿀 수 있고, 집합 파일이 없으면 선정 단계처럼 계산한다.
+const SET_FILE = process.env.SET || __dirname + '/../data/quest-set.json';
+const SELECT = !!process.env.SELECT;
+const SETIDS = (!SELECT && fs.existsSync(SET_FILE)) ? new Set(JSON.parse(fs.readFileSync(SET_FILE, 'utf8')).ids) : null;
+const geo = require('./geo');                     // 걸어서 이동하는 지역 사이 거리
+const TRAVEL_W = +(process.env.TRAVELW || 3);    // 이동 거리 1(맞닿은 지역 하나 건너기)당 비용. 클수록 이동을 줄이려고 퀘스트를 늦게/일찍 한다
+const SMALL_BAN = process.env.SMALLBAN !== undefined ? !!+process.env.SMALLBAN : false;   // 지역 퀘스트 몇 개 때문에 일부러 가는 방문을 막는다(0 이면 허용)
+const HOP_COST = +(process.env.HOP || 8);         // 지역을 옮길 때마다 드는 고정 비용(다시 들어가는 번거로움)
+const KEYMODE = process.env.KEYMODE || 'avg';   // avg: 퀘스트 레벨이 내 레벨에 맞는 지역, min: 가장 오래된 퀘스트가 있는 지역(기한이 가장 가까운 곳)부터
+const KT = +(process.env.KT || 1.5);            // 지역을 옮길 때 드는 비용(걸어서)
+const KC = +(process.env.KC || 3);              // 대륙을 옮길 때 추가 비용(배)
+const URG_MIN = +(process.env.URGMIN || 3);   // 급한 지역이라도 그 지역 퀘스트가 이만큼은 있어야 일부러 간다(1~2개 때문에 오가지 않게)
+const LATE_D = +(process.env.LATED || 4);   // 던전은 그보다 일찍(퀘스트 레벨보다 이만큼 높아지면) 서두른다. 던전 퀘스트는 레벨이 맞아야 쉽다
+const LATE = +(process.env.LATE || 5);       // 내 레벨이 퀘스트 레벨보다 이만큼 높아지면 그 퀘스트가 있는 지역을 서둘러 간다(회색 감소는 6부터)
 // 57레벨까지의 기준 캐릭터. 60레벨 캐릭터는 먼저 키워서 동선이 지저분해, 두 번째로 키운 캐릭터(기록이 50~59레벨에서 끝나는 것)의 기록을 기준으로 삼는다.
 // MAIN=번호 로 바꿀 수 있고, 없으면(-1) 모든 캐릭터를 똑같이 본다.
 const MAIN = !PLAY ? -1 : process.env.MAIN !== undefined ? +process.env.MAIN : PLAY.characters.findIndex(c => c.levelMax >= 50 && c.levelMax < 60);
@@ -32,7 +48,7 @@ const TRAVEL_K = +(process.env.TRAVEL || 6);      // travel cost in "quest equiv
 const KILL_ALL = process.env.KILL !== undefined ? +process.env.KILL : null;
 const KILL_BY_KIND = { kill: 0.8, item: 0.8, object: 0.2, talk: 0.15, any: 0.4 };
 const killOf = q => KILL_ALL !== null ? KILL_ALL : (KILL_BY_KIND[q.kind] ?? 0.4);
-const MIN_VISIT = +(process.env.MINV || 7);
+const MIN_VISIT = +(process.env.MINV || 16);
 const CONT_K = +(process.env.CONT || 8);
 // 수집 퀘스트는 "금방 끝나는 정도"를 두 단계로 나눈다. 1순위(좋음)만으로 동선이 끊길 때만 2순위(보통)를 보충으로 쓰고, 그보다 느린 것은 끝까지 뺀다.
 const ITEM_RATE = +(process.env.ITEMRATE || 35);      // 좋음: 일반 몹의 최고 드랍률(%)이 이 값 이상
@@ -64,7 +80,7 @@ const DUNGEON = {
   1176:'줄파락', 2100:'마라우돈', 1417:'가라앉은 사원', 1477:'가라앉은 사원', 1584:'검은바위 나락', 1583:'검은바위 첨탑', 2557:'혈투의 전장',
   2057:'스칼로맨스', 2017:'스트라솔름', 16550:'가라앉은 도시', 16842:'크롤도크 보루', 16620:'알카즈 섬', 16554:'검은아귀 요새',
   16544:'달라란', 16732:'발굴 현장: 저습지', 16667:'구체자의 정원', 1581:'데드마인', 719:'검은심연의 나락',
-  718:'와일링 동굴', 2437:'성난불길 협곡', 209:'그림자송곳니 성채',
+  718:'와일링 동굴', 2437:'성난불길 협곡', 209:'그림자송곳니 성채', 16919:'영주의 전당',
 };
 const RAID_OR_PVP = new Set([2597, 3358, 3277, 2717, 2677, 2159, 3428, 3429, 3456, 1977, 2317, 16941]);
 const CITY = new Set([1519, 1537, 1657]);
@@ -93,7 +109,7 @@ const ZONE_RANGE = {
   440: [39, 54], 47: [39, 54], 357: [43, 54], 51: [42, 54], 361: [44, 58], 490: [47, 58], 16: [44, 58], 46: [49, 60], 28: [49, 60], 618: [52, 60],
   139: [52, 60], 616: [57, 60], 16651: [39, 54],
 };
-const inRange = (id, lvl) => { const r = PLAYED_RANGE[id] || ZONE_RANGE[id]; return !r || (lvl >= r[0] && lvl <= r[1]); };
+const inRange = (id, lvl) => { if (SETIDS) return id === 616 ? lvl >= 57 : true; const r = PLAYED_RANGE[id] || ZONE_RANGE[id]; return !r || (lvl >= r[0] && lvl <= r[1]); };
 
 // NPC info (rank, spawns) for objective creatures
 const npcCache = {};
@@ -371,6 +387,7 @@ for (const q of Q) {
     const linked = sq && [...(sq.preGroup || []), ...(sq.preSingle || [])].includes(q.id) || [...(q.preGroup || []), ...(q.preSingle || [])].includes(SEEN.get(dk));
     if (!linked) { DUPS.set(q.id, SEEN.get(dk)); skip('같은 이름 중복'); continue; }
   }
+  if (SETIDS) { if (!q.elite && !SETIDS.has(q.id)) { skip('집합 밖'); continue; } if (!q.elite) q.tier = 1; }
   if (rec) rec.st = q.elite ? '정예/던전' : '후보(tier' + q.tier + (q.alt ? ',대안' : '') + ')';
   SEEN.set(dk, q.id);
   C.push(q);
@@ -530,7 +547,52 @@ const segments = [];
 let prev = process.env.PREV || '9';
 let tier2Segments = 0, tier3Segments = 0;
 // 지금 레벨에서 갈 만한 방문을 고른다(없으면 null). 레벨이 낮을수록 지역에 퀘스트가 적어서 방문 최소 퀘스트 수를 줄인다.
+// 고정 집합용: 가장 늦은(레벨이 퀘스트보다 많이 높아진) 퀘스트가 있는 지역을 먼저 가고, 급한 곳이 없으면 퀘스트 레벨이 내 레벨에 가장 맞는 지역을 간다.
+// 같은 지역·대륙 안에서 이어 가면 가산점을 주어 이동을 줄인다. 던전은 퀘스트가 전부 열렸을 때만 간다(한 번에 끝내려고).
+function eligibleVisits() {
+  const baseMin = L < 12 ? 3 : L < 25 ? 5 : MIN_VISIT;
+  const vs = [];
+  for (const h of hubs) {
+    if (!inRange(parseInt(h), L)) continue;
+    const v = simulateVisit(h);
+    if (!v.list.length) continue;
+    const isD = h.startsWith('D:');
+    const mine = v.list.filter(x => x.q.hubKey === h);
+    if (!mine.length) continue;
+    if (process.env.DIAGD === h && maxTier === 1 && !globalThis.__dd?.has(L)) {
+      (globalThis.__dd = globalThis.__dd || new Set()).add(L);
+      const miss = C.filter(q => q.hubKey === h && !done.has(q.id) && !neverDoable(q) && q.req <= 58 && !v.list.some(x => x.q.id === q.id));
+      console.log('DIAGD L', L, '방문(던전만)', mine.length, '못 하는 것:', miss.map(q => q.en + '(req' + q.req + ',lvl' + q.lvl + (prereqOK(q) ? '' : ',선행') + ')').join('; '));
+    }
+    const lateNow = L - Math.min(...mine.map(x => x.q.lvl)) >= LATE_D;      // 던전도 너무 늦어지면 일부가 안 열려 있어도 간다(남은 퀘스트는 나중에)
+    if (isD && maxTier < 4 && !lateNow && mine.length < C.filter(q => q.hubKey === h && !q.elite && !done.has(q.id) && !blocked.has(q.id) && !neverDoable(q) && q.req <= 58).length) continue;
+    v.minLvl = Math.min(...mine.map(x => x.q.lvl));
+    v.late = L - v.minLvl;
+    v.avgLvl = mine.reduce((a, x) => a + x.q.lvl, 0) / mine.length;
+    v.urgent = isD ? v.late >= LATE_D : v.late >= LATE && mine.length >= URG_MIN;
+    const minVisit = isD ? 1 : maxTier >= 2 ? (h === prev ? 2 : 5) : baseMin;
+    // 빔 서치는 늦음을 비용으로 다루므로, 지역 퀘스트가 적어도 급하다고 일부러 가는 예외는 던전에만 둔다(1~2개 때문에 오가지 않게)
+    const bypass = v.urgent && (isD || !SMALL_BAN);
+    if (!bypass && v.list.length < minVisit) continue;
+    if (!bypass && v.xp / v.list.length < 0.55 * estXP(L)) continue;
+    vs.push(v);
+  }
+  return vs;
+}
+function chooseVisitSet() {
+  const vs = eligibleVisits();
+  if (!vs.length) return null;
+  const hj = vs.find(v => v.hubKey === '616');
+  if (L >= 57 && hj) return hj;
+  const ws = vs.find(v => v.hubKey === '618');
+  if (L >= 54 && L < 57 && ws) return ws;
+  const urgent = vs.filter(v => v.urgent);
+  if (urgent.length) return urgent.sort((a, b) => b.late - a.late || b.list.length - a.list.length)[0];
+  const key = v => (KEYMODE === 'min' ? v.minLvl - L : Math.abs(v.avgLvl - (L + 1))) + (v.hubKey === prev ? 0 : KT) + (prev && contOf(prev) !== contOf(v.hubKey) ? KC : 0) - Math.min(2, v.list.length / 12) - (v.hubKey.startsWith('D:') ? 1 : 0);
+  return vs.sort((a, b) => key(a) - key(b))[0];
+}
 function chooseVisit() {
+  if (SETIDS) return chooseVisitSet();
   const baseMin = L < 12 ? 3 : L < 25 ? 5 : MIN_VISIT;
   const visits = [];
   for (const h of hubs) {
@@ -567,8 +629,95 @@ function chooseVisit() {
   const key = v => v.avgLvl + (prev && contOf(prev) !== contOf(v.hubKey) ? CL : 0) - Math.min(3, v.list.length / 15);
   return visits.filter(v => v.score >= top * DENS).sort((a, b) => key(a) - key(b) || b.score - a.score)[0];
 }
+// ---- 빔 서치: 퀘스트 집합이 고정이므로 "어느 지역을 어떤 순서로 가는가"를 여러 후보 순서를 끝까지 비교해서 고른다.
+// 비용 = 지역 이동(KT) + 대륙 이동(KC, 배) + 늦게 한 퀘스트(내 레벨이 퀘스트보다 LATE_OK 넘게 높을 때) + 퀘스트 레벨이 높은 것(앞서 하는 것)에 약간.
+// 탈것 없이 걷는다고 보고, 지역 이동은 꼭 필요할 때만 하도록 이동 비용을 크게 둔다.
+const BEAM_W = +(process.env.BEAM || 60);       // 진행도(반 레벨)마다 남기는 후보 순서 수. 0 이면 끈다
+const LATE_OK = +(process.env.LATEOK || 4);      // 이 레벨 차이까지는 늦은 것으로 치지 않는다
+const LATE_W = +(process.env.LATEW || 1.5);      // 늦은 퀘스트 1개당, 한 레벨 늦을 때마다의 비용
+let BEAMPLAN = null;
+if (SETIDS && BEAM_W > 0) {
+  const snap = () => ({ L, into, total, done: new Set(done), blocked: new Set(blocked), prev });
+  const load = st => { L = st.L; into = st.into; total = st.total; done.clear(); st.done.forEach(x => done.add(x)); blocked.clear(); st.blocked.forEach(x => blocked.add(x)); prev = st.prev; };
+  const prog = st => st.L >= 60 ? 60 : st.L + st.into / XPN[st.L];
+  const sig = st => st.done.size + ':' + st.L + ':' + Math.floor(st.into / 300) + ':' + st.prev;
+  const start = snap();
+  start.cost = 0; start.path = [];
+  const buckets = new Map();
+  let b = 0;
+  const put = st => { const k = Math.max(Math.floor(prog(st) * 2), b); (buckets.get(k) || buckets.set(k, []).get(k)).push(st); };   // 반 레벨도 못 오르는 방문은 다음 칸으로(되돌아가지 않게)
+  put(start);
+  let finals = [];
+  const t0 = Date.now();
+  while (b <= 600) {
+    let list = buckets.get(b);
+    b++;
+    if (!list) continue;
+    // 같은 상태는 비용이 낮은 것만, 그다음 비용 순으로 BEAM_W 개
+    const uniq = new Map();
+    for (const st of list) { const k = sig(st); if (!uniq.has(k) || uniq.get(k).cost > st.cost) uniq.set(k, st); }
+    list = [...uniq.values()].sort((x, y) => x.cost - y.cost).slice(0, BEAM_W);
+    for (const st of list) {
+      if (st.L >= 60) { finals.push(st); continue; }
+      load(st);
+      let vs = [], usedT = 1;
+      for (const t of [1, 2, 3, 4]) { maxTier = t; vs = eligibleVisits(); if (vs.length) { usedT = t; break; } }
+      let cands;
+      if (!vs.length) cands = [null];
+      else {
+        const hjv = vs.find(v => v.hubKey === '616');
+        if (L >= 57 && hjv) cands = [hjv];
+        else {
+          // 후보: 급한 곳 + 지금 있는 지역에서 이어 가기 + 이동 비용을 뺀 점수가 좋은 곳 위주로 몇 개만
+          const cs = new Set();
+          for (const v of vs) if (v.urgent) cs.add(v);
+          const stay = vs.find(v => v.hubKey === st.prev); if (stay) cs.add(stay);
+          const rank = v => Math.abs(v.avgLvl - (L + 1)) - Math.min(3, v.list.length / 10) + (v.hubKey.startsWith('D:') ? -1 : 0);
+          for (const v of [...vs].sort((x, y) => rank(x) - rank(y)).slice(0, 7)) cs.add(v);
+          for (const v of [...vs].sort((x, y) => x.minLvl - y.minLvl).slice(0, 3)) cs.add(v);
+          for (const v of [...vs].sort((x, y) => geo.dist(st.prev, x.hubKey) - geo.dist(st.prev, y.hubKey) || rank(x) - rank(y)).slice(0, 3)) cs.add(v);     // 가까운 곳
+          cands = [...cs];
+        }
+      }
+      if (process.env.DIAGBEAM && prog(st) > 59) console.log('DIAGBEAM b', b, 'prog', prog(st).toFixed(3), 'vs', vs.length, 'tier', usedT, '후보', cands.map(v => v ? v.hubKey + ':' + v.list.length : 'gap').join(','));
+      for (const v of cands) {
+        load(st);
+        maxTier = usedT;
+        if (!v) {
+          const need = XPN[L] - into; gain(need);
+          const ns = snap(); ns.prev = null; ns.cost = st.cost + 30; ns.path = st.path.concat([{ hub: null }]); put(ns); continue;
+        }
+        let cost = st.cost;
+        if (v.hubKey !== st.prev) cost += HOP_COST + TRAVEL_W * Math.max(1, geo.dist(st.prev, v.hubKey));
+        if (v.hubKey === '616' && st.prev !== '618') cost += 30;       // 하이잘 산은 여명의 설원에서 넘어간다(바로 앞 지역이 여명의 설원이 되도록)
+        if (usedT >= 3) cost += 0.5;
+        const progBefore = prog(st);
+        for (const { q, g } of v.list) { gain(Math.round(g * (1 + killOf(q)))); finish(q); }
+        // 늦음 비용은 "아직 못 한 퀘스트가 늦어지는 동안" 계속 쌓는다(한참 뒤에 한꺼번에 벌을 받으면 빔이 미리 피하지 못한다).
+        // 내 레벨이 퀘스트 레벨보다 LATE_OK 넘게 높은데 안 한 퀘스트 수 × 오른 레벨 × LATE_W
+        let over = 0;
+        for (const q of C) if (!q.elite && !done.has(q.id) && !blocked.has(q.id) && q.lvl + LATE_OK < L) over++;
+        cost += over * Math.max(0, (L >= 60 ? 60 : L + into / XPN[L]) - progBefore) * LATE_W;
+        const ns = snap(); ns.prev = v.hubKey; ns.cost = cost; ns.path = st.path.concat([{ hub: v.hubKey, tier: usedT }]);
+        put(ns);
+      }
+    }
+  }
+  for (const st of [...buckets.values()].flat()) if (st.L >= 60) finals.push(st);
+  finals.sort((x, y) => x.cost - y.cost);
+  if (finals.length) {
+    BEAMPLAN = finals[0].path;
+    console.log('빔 서치: 후보 순서', finals.length, '개 중 최선 비용', finals[0].cost.toFixed(1), '구간', BEAMPLAN.length, '걸린 시간', Math.round((Date.now() - t0) / 1000) + '초');
+  }
+  load(start); maxTier = 1;
+}
 while (L < 60) {
   let best = null, usedTier = 1;
+  if (BEAMPLAN) {
+    const e = BEAMPLAN.shift();
+    if (e && e.hub) { maxTier = e.tier; best = simulateVisit(e.hub); usedTier = e.tier; }
+    else best = null;
+  } else
   // 4단계는 마지막 수단이다: 던전 퀘스트가 다 열리지 않았어도 들어간다
   for (const t of [1, 2, 3, 4]) { maxTier = t; best = chooseVisit(); if (best) { usedTier = t; break; } }
   if (!best) {
@@ -612,9 +761,10 @@ for (const o of Object.values(overview)) { o.lv.sort((a, b) => a - b); o.p10 = o
 
 const kinds = {};
 for (const s of segments) for (const q of s.quests) kinds[q.kind] = (kinds[q.kind] || 0) + 1;
-const result = { generatedAt: new Date().toISOString(), played: PLAY ? { characters: PLAY.characters.length, main: MAIN >= 0 } : null, source: { questieDB: (fs.readFileSync(A + 'QuestieDB/QuestieDB_Forever.toc', 'utf8').match(/## Version: (.+)/) || [])[1] || null },
+const result = { generatedAt: new Date().toISOString(), played: PLAY ? { characters: PLAY.characters.length, main: MAIN >= 0 } : null, scheduled: !!SETIDS, source: { questieDB: (fs.readFileSync(A + 'QuestieDB/QuestieDB_Forever.toc', 'utf8').match(/## Version: (.+)/) || [])[1] || null },
   race: 'human',
   params: { START_LEVEL, LEVEL_AHEAD, TRAVEL_K, KILL: KILL_ALL ?? KILL_BY_KIND.kill, KILL_TALK: KILL_ALL ?? KILL_BY_KIND.talk, KILL_OBJECT: KILL_ALL ?? KILL_BY_KIND.object, MIN_VISIT, DENS: +(process.env.DENS || 0.7), CLVL: +(process.env.CLVL || 6), ITEM_RATE, ITEM_RATE_LOW, OBJ_SPAWNS },
+  travel: (() => { let steps = 0, moves = 0, pv = null; for (const sg of segments) { if (!sg.hub) continue; if (pv !== null && pv !== sg.hub) { steps += geo.dist(pv, sg.hub); moves++; } pv = sg.hub; } return { steps, moves }; })(),
   excludedZones: [...EXCLUDE_ZONE].map(id => ZN[id]),
   noDataZones: [...NODATA_ZONE].map(id => ZN[id]).filter(Boolean),
   filtered, supplement, kinds,
@@ -625,6 +775,11 @@ console.log('final', L, result.finalPct + '%', 'segments', segments.length, 'can
 for (const s of segments) console.log(`${s.startL}(${s.startPct}%) -> ${s.endL}(${s.endPct}%)  ${s.name}  ${s.quests.length}q  ${s.xp}xp`);
 console.log('quest XP total', segments.reduce((a,s)=>a+(s.gap?0:s.xp),0), 'gap XP', segments.reduce((a,s)=>a+(s.gap?s.xp:0),0));
 console.log('드랍률 자료 없는 지역', [...NODATA_ZONE].map(id => ZN[id] || id).join(', '), '| 보충으로 내린', JSON.stringify(supplement));
+if (SELECT) {
+  const ids = segments.flatMap(sg => sg.quests.map(q => q.id));
+  fs.writeFileSync(SET_FILE, JSON.stringify({ note: '동선에 들어갈 퀘스트 집합(선정 단계 SELECT=1 의 결과). plan.js 는 이 집합을 고정하고 수행 순서·시점만 다시 짠다.', ids }));
+  console.log('선정 단계: 퀘스트', ids.length, '개를', SET_FILE, '에 저장');
+}
 console.log('quest kinds', JSON.stringify(kinds), 'filtered', JSON.stringify(filtered), 'tier2+ 구간', tier2Segments, 'tier3 구간', tier3Segments, 'tier2 퀘스트', segments.reduce((n, s) => n + s.quests.filter(q => q.sub).length, 0), '/ gap', segments.filter(s => s.gap).length);
 
 if (process.env.DEBUG) {

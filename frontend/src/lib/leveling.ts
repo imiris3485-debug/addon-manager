@@ -82,6 +82,10 @@ export interface RouteData {
   race?: string
   /** 내 캐릭터 기록을 기준으로 만들었으면 기록한 캐릭터 수 */
   played?: { characters: number; main?: boolean } | null
+  /** true = 퀘스트 집합을 고정하고 수행 시점만 적정 레벨에 맞춰 다시 짠 결과 */
+  scheduled?: boolean
+  /** 지역 이동: steps 걸은 지역 경계 수, moves 지역 옮긴 횟수(걸어서) */
+  travel?: { steps: number; moves: number }
   /** 처음부터 뺀 지역 이름 */
   excludedZones?: string[]
   /** 거른 퀘스트 수: 비선호 지역(지역 이름별)과 이유별 개수 */
