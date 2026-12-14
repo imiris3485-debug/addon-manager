@@ -243,7 +243,7 @@ export default function LevelingPage() {
         <h2 className="text-xl font-bold text-slate-100">계산 방법과 한계</h2>
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-400">
           <li>PC 에 설치된 포에버용 QuestieDB 에서 퀘스트 레벨·최소 레벨·진영·종족·선행 퀘스트·NPC 위치를 읽었습니다. 경험치는 QuestieTrace 가 실제 플레이에서 모은 값을 우선 쓰고, 없으면 클래식 값, 그것도 없으면 같은 레벨 퀘스트의 중간값으로 추정했습니다(추정 {fmt(route.estimatedCount)}개, 표에 "추정"으로 표시).</li>
-          {route.scheduled && <li><b className="text-slate-300">적정 레벨 배치</b>: 할 퀘스트를 먼저 정한 뒤, 수행 시점은 퀘스트 레벨이 내 레벨과 맞도록(너무 늦어지기 전에) 다시 짰습니다. 던전도 같은 기준이고, 지역 이동은 가능한 한 줄였습니다. 던전은 퀘스트가 모두 열린 때 한 번에 가되, 너무 늦어지면 일부만 열려 있어도 먼저 갑니다. 그리핀과 배는 타는 것으로 보고, 지역을 옮기는 횟수와 이동 거리를 가능한 한 줄이는 순서를 여러 후보 중에서 골랐습니다(탈것은 쓰지 않음).</li>}
+          {route.scheduled && <li><b className="text-slate-300">지역 졸업 방식</b>: 할 퀘스트를 먼저 정한 뒤, 지역에 들어가면 더 할 수 없을 때까지 하고 떠납니다(내 레벨 +4 퀘스트까지, 정예 퀘스트는 그 지역을 마무리할 때). 이미 지난 낮은 퀘스트를 하러 되돌아가지 않고, 다시 가는 경우는 다른 지역 퀘스트를 끝내야 새 퀘스트가 열릴 때, 레벨이 올라 새 퀘스트가 충분히 열렸을 때, 던전 때문에 잠깐 나갔을 때뿐입니다. 목표가 다른 지역에 있는 퀘스트("받는 곳" 표시)는 그 지역에 갔을 때 합니다. 던전은 보통 가는 레벨(영주의 전당 13, 죽음의 폐광 19, 스톰윈드 지하감옥 25 …)에 갑니다. 그리핀과 배는 타는 것으로 봤습니다.</li>}
           {route.played && <li><b className="text-slate-300">내 기록 기준</b>: 내 캐릭터 {route.played.characters}개가 실제로 한 퀘스트 중에서 인간이 받을 수 있는 것만 후보로 썼습니다. 57레벨까지는 두 번째로 키운 캐릭터의 기록을 기준으로 했습니다(먼저 키운 캐릭터는 동선이 어수선해서). 그 캐릭터가 한 퀘스트를 우선하고, 다른 캐릭터만 한 퀘스트는 그다음 순서이며, 그 캐릭터가 거치지 않은 낮은 레벨은 다른 캐릭터의 기록으로 이었습니다. 방문하는 지역과 레벨대도 같은 기준으로 기록에서 읽었습니다. 기록에 없는 퀘스트는 기록만으로 경험치가 모자랄 때만 "채움" 표시를 달고 넣었습니다. 기록은 PC 에서 한 번 읽어 퀘스트 번호별 개수만 남겼고, 캐릭터 이름 등은 이 화면에 없습니다.</li>}
           {route.played && <li><b className="text-slate-300">하이잘 산(57레벨~)</b>: 여명의 설원에서 넘어가 동굴 입구에서 시작해 영원의 정상까지 이동하며 퀘스트를 받고 수행하는 순서입니다. 순서는 내 캐릭터가 실제로 이동한 순서를 따랐고, 기록에 없는 퀘스트는 가장 가까운 퀘스트 자리에, 영원의 정상 근처는 맨 마지막에 넣었습니다.</li>}
           <li><b className="text-slate-300">인간 기준</b>으로 노스샤이어 계곡 1레벨에서 시작합니다. 인간이 받을 수 있는 퀘스트만 넣었고, 다른 종족의 시작 지역(던 모로, 텔드랏실 등)은 뺐습니다.</li>
@@ -298,6 +298,9 @@ function KindTag({ quest }: { quest: RouteQuest }) {
       </span>
       {quest.played === 0 && (
         <span className="mr-1.5 rounded border border-slate-600 px-1 py-px text-[11px] text-slate-400" title="내 캐릭터 기록에는 없는 퀘스트입니다. 기록한 퀘스트만으로는 경험치가 모자라서 채워 넣었습니다.">채움</span>
+      )}
+      {quest.giver && (
+        <span className="mr-1.5 rounded border border-violet-700 px-1 py-px text-[11px] text-violet-300" title={`퀘스트는 ${quest.giver}에서 받지만 목표가 이 지역에 있어서 여기서 합니다.`}>받는 곳 · {quest.giver}</span>
       )}
       {quest.prep && (
         <span className="mr-1.5 rounded border border-sky-700 px-1 py-px text-[11px] text-sky-300" title={`던전에 들어가기 전에 먼저 끝내는 선행 퀘스트입니다(${quest.prep}).`}>준비 · {quest.prep}</span>
