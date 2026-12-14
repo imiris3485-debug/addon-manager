@@ -1,0 +1,151 @@
+// 레벨링 동선: docs/leveling-route/data/route.json 의 구조와 화면에서 쓰는 계산.
+// 데이터는 QuestieDB 에서 뽑은 정적 파일이다(생성 방법은 docs/leveling-route/README.md). 서버 API·DB 는 쓰지 않는다.
+
+export interface RouteQuest {
+  /** 게임 퀘스트 ID */
+  id: number
+  name: string
+  lvl: number
+  req: number
+  /** 그 시점 레벨 기준으로 실제 받는 보상(회색 감소 반영) */
+  xp: number
+  /** true = 경험치 데이터가 없어 같은 레벨 퀘스트의 중간값으로 추정한 값 */
+  est: boolean
+  /** 이 퀘스트를 끝낼 때 예상 레벨 */
+  at: number
+  /** 퀘스트 성격: 처치 / 수집(몹 드랍) / 오브젝트 / 전달·대화 */
+  kind?: QuestKind
+  /** 수집 퀘스트의 퀘스트 아이템 최고 드랍률(%). 없으면 오브젝트에서 줍는 수집 등 */
+  drop?: number
+  /** 보충 퀘스트: 빠른 퀘스트만으로는 동선이 끊겨서 넣은 것(드랍률이 보통이거나 대안 지역의 퀘스트) */
+  sub?: boolean
+}
+
+export type QuestKind = 'kill' | 'item' | 'object' | 'talk'
+
+export interface RouteSegment {
+  hub?: string
+  /** 대륙: E 동부 왕국, K 칼림도어. 던전/사냥 구간(gap)에는 없다. */
+  cont?: 'E' | 'K'
+  name: string
+  gap?: boolean
+  startL: number
+  startPct: number
+  endL: number
+  endPct: number
+  xp: number
+  quests: RouteQuest[]
+}
+
+export interface ExtraQuest {
+  id: number
+  name: string
+  lvl: number
+  xp: number
+  est: boolean
+}
+
+/** 동선에서 뺀 퀘스트 묶음. 키는 던전 이름 또는 "지역 이름 (정예)". */
+export interface RouteExtra {
+  kind: 'dungeon' | 'zone'
+  n: number
+  xp: number
+  min: number
+  max: number
+  quests: ExtraQuest[]
+}
+
+export interface RouteOverview {
+  n: number
+  xp: number
+  p10: number
+  p90: number
+  min: number
+  max: number
+}
+
+export interface RouteData {
+  generatedAt: string
+  /** 계산 기준 종족 */
+  race?: string
+  /** 처음부터 뺀 지역 이름 */
+  excludedZones?: string[]
+  /** 거른 퀘스트 수: 비선호 지역(지역 이름별)과 이유별 개수 */
+  filtered?: { zone: Record<string, number>; escort: number; slowDrop: number; unknownDrop: number; scarceObject: number; noSource: number }
+  source: { questieDB: string }
+  params: Record<string, number>
+  finalLevel: number
+  finalPct: number
+  totalXP: number
+  candidateCount: number
+  estimatedCount: number
+  segments: RouteSegment[]
+  extras: Record<string, RouteExtra>
+  overview: Record<string, RouteOverview>
+}
+
+/** 막대·칩 색을 정하는 구분: 동부 왕국(E), 칼림도어(K), 던전/사냥(G) */
+export type SegmentKind = 'E' | 'K' | 'G'
+
+export const segmentKind = (s: RouteSegment): SegmentKind => (s.gap ? 'G' : s.cont ?? 'E')
+
+export const CONTINENT_LABEL: Record<SegmentKind, string> = { E: '동부 왕국', K: '칼림도어', G: '던전/사냥' }
+
+/** 레벨 표시는 `레벨.진행률` (36 레벨 70% → 36.7). 60 이상은 그냥 60. */
+export function levelLabel(level: number, pct: number): string {
+  if (level >= 60) return '60'
+  return (level + Math.min(pct, 99) / 100).toFixed(1)
+}
+
+/** 구간의 범위 표시: `34.0 → 34.4` */
+export function rangeLabel(s: RouteSegment): string {
+  return `${levelLabel(s.startL, s.startPct)} → ${levelLabel(s.endL, s.endPct)}`
+}
+
+/** 레벨 축(start~end) 위의 위치(0~1) */
+export function axisPosition(level: number, pct: number, start: number, end: number): number {
+  return (level + pct / 100 - start) / (end - start)
+}
+
+/** 퀘스트 링크. 숫자 ID 로만 만든다(데이터가 이상해도 다른 주소로 가지 않게). */
+export function wowheadUrl(id: number): string | null {
+  return Number.isSafeInteger(id) && id > 0 ? `https://www.wowhead.com/forever/ko/quest=${id}` : null
+}
+
+/**
+ * 던전/사냥 구간에서 추천할 던전: 그 레벨에 맞는(min ≤ 레벨+1, 레벨 ≤ max) 던전 중 퀘스트 보상 합계가 큰 순서로 몇 개.
+ */
+export function dungeonsFor(extras: Record<string, RouteExtra>, level: number, limit = 5): (RouteExtra & { name: string })[] {
+  return Object.entries(extras)
+    .filter(([, e]) => e.kind === 'dungeon' && e.min <= level + 1 && e.max >= level && e.xp > 0)
+    .map(([name, e]) => ({ name, ...e }))
+    .sort((a, b) => b.xp - a.xp)
+    .slice(0, limit)
+}
+
+/** 지역의 정예 퀘스트 수(extras 의 "지역 이름 (정예)" 묶음) */
+export function eliteCount(extras: Record<string, RouteExtra>, zone: string): number {
+  return extras[`${zone} (정예)`]?.n ?? 0
+}
+
+// ---------------------------------------------------------------------------------------------
+// "완료" 표시: 퀘스트 ID 를 이 브라우저(앱)에만 저장한다. 저장소를 쓸 수 없어도(프라이빗 창 등) 화면은 정상이다.
+
+const DONE_KEY = 'addon-manager:leveling-done'
+
+export function loadDone(): Set<number> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(DONE_KEY) ?? '[]')
+    return new Set(Array.isArray(parsed) ? parsed.filter((n): n is number => Number.isSafeInteger(n)) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export function saveDone(done: Set<number>) {
+  try {
+    localStorage.setItem(DONE_KEY, JSON.stringify([...done]))
+  } catch {
+    /* 저장하지 못해도 화면에서는 계속 쓸 수 있다 */
+  }
+}

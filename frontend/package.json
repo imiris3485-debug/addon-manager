@@ -4,7 +4,10 @@
   "version": "0.0.1",
   "type": "module",
   "scripts": {
+    "sync:leveling": "node scripts/sync-leveling.mjs",
+    "predev": "node scripts/sync-leveling.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/sync-leveling.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },

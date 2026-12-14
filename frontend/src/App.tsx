@@ -7,6 +7,7 @@ import AdminLibraryPage from './pages/AdminLibraryPage'
 import AdminPage from './pages/AdminPage'
 import AdminReleasePage from './pages/AdminReleasePage'
 import DownloadPage from './pages/DownloadPage'
+import LevelingPage from './pages/LevelingPage'
 import LibraryPage from './pages/LibraryPage'
 import LoginPage from './pages/LoginPage'
 import MailboxPage from './pages/MailboxPage'
@@ -42,6 +43,8 @@ export default function App() {
             <Route path="vault" element={<VaultPage />} />
           </>
         )}
+        {/* 레벨링 동선은 폴더와 무관한 정적 데이터라 폴더 연결 단계(FolderGate)를 거치지 않는다. 웹과 앱 모두 로그인하면 볼 수 있다. */}
+        <Route path="leveling" element={<LevelingPage />} />
         <Route path="download" element={<DownloadPage />} />
         <Route path="admin" element={<AdminPage />} />
         {/* 관리자 화면은 와우 폴더와 무관하다(원본 폴더를 따로 고른다). 폴더 연결 단계를 거치지 않는다. */}

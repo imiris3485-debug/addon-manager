@@ -76,6 +76,7 @@ function Header() {
             </NavLink>
           )}
           {(!desktop || ready) && <NavLink to="/vault" className={navCls}>보관함</NavLink>}
+          <NavLink to="/leveling" className={navCls}>레벨링 동선</NavLink>
           {!desktop && <NavLink to="/download" className={navCls}>앱 다운로드</NavLink>}
           {isAdmin && <NavLink to="/admin/library" className={navCls}>자료실 관리</NavLink>}
           {isAdmin && <NavLink to="/admin/release" className={navCls}>앱 배포</NavLink>}

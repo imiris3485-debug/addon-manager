@@ -46,6 +46,13 @@
 - **보관함(`addon_snapshot`)**: 내 애드온 목록의 기록. 앱이 폴더를 읽을 때 목록이 바뀌었으면 자동으로 남기고(`useAutoSnapshot`, 계정당 최근 10개), 이름을 붙여 직접 보관할 수도 있다(20개). 와우를 새로 깔거나 폴더를 다 지워도 기록으로 그대로 다시 설치하거나 편지로 보낼 수 있게 하려는 것이다. **빈 목록은 기록하지 않는다**(실수로 다 지운 직후의 "없음"이 좋은 기록을 밀어내지 않게). 기록은 계정 단위이고 환경은 요청값이 아니라 토큰 계정 소유 확인으로만 쓴다.
 - **우편함**: 세팅 공유를 편지로 보여 준다(받은 편지·보낸 편지, 안 읽은 표시 `addon_setup_target.read_at`, 편지글 1000자). 읽음 표시는 내게 온 편지에만 가능하다. 기존 DB 는 `docs/sql/snapshot-mailbox.sql` 로 보강한다(새 DB 는 `init-all.sql` 에 포함).
 
+## 레벨링 동선 (`/leveling`)
+- 얼라이언스 인간 1→60 레벨업 동선을 보여 주는 화면. 오래 걸리는 퀘스트(드랍률 낮은 수집, 호위, 정예)와 비선호 지역(실리더스, 저주받은 땅 등)은 계산에서 뺀다(기준은 README). 데이터는 QuestieDB 에서 미리 계산한 정적 파일이고 서버 API·DB 는 쓰지 않는다. 생성 방법·계산 가정·데이터 구조는 `docs/leveling-route/README.md`.
+- 원본은 `docs/leveling-route/data/route.json`, 화면이 읽는 사본은 `frontend/src/data/leveling-route.json`(Docker 가 `frontend/` 만 복사해 빌드하므로 사본을 둔다). `npm run dev`/`build` 직전에 `scripts/sync-leveling.mjs` 가 원본이 있으면 사본을 덮어쓰므로 **원본을 고치면 사본도 함께 커밋한다**. 데이터는 화면을 열 때만 따로 내려받는다(동적 import).
+- 퀘스트 "완료" 표시는 이 PC 의 `localStorage`(퀘스트 ID)에만 저장한다. 저장하지 못해도 화면은 정상이어야 한다.
+- 데이터가 Questie/QuestieDB(**GPL-3.0**)에서 나왔으므로 화면 맨 아래의 출처 표기를 지우지 않는다.
+- 퀘스트 링크는 숫자 ID 로만 만든다(`wowheadUrl`). 데이터의 문자열은 모두 텍스트로만 그린다.
+
 ## 데스크톱 앱 (desktop/)
 - Chrome 은 `Program Files` 같은 시스템 폴더를 선택하지 못하게 막는다. 이를 피하려고 웹 화면을 띄우는 Electron 껍데기를 두고, **PC 폴더 작업만** 앱(main)이 맡는다. 서버는 여전히 로컬 폴더를 건드리지 않는다.
 - 프론트는 `src/lib/nativeFs.ts` 어댑터로 앱의 `window.addonFs` 를 폴더 핸들처럼 다룬다. 폴더 작업(설치·동기화)은 앱에서만 되고, 일반 브라우저에서는 자료실 목록 보기와 앱 다운로드만 한다.
