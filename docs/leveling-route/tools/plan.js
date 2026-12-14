@@ -30,9 +30,7 @@ const CONT_K = +(process.env.CONT || 8);
 // 수집 퀘스트는 "금방 끝나는 정도"를 두 단계로 나눈다. 1순위(좋음)만으로 동선이 끊길 때만 2순위(보통)를 보충으로 쓰고, 그보다 느린 것은 끝까지 뺀다.
 const ITEM_RATE = +(process.env.ITEMRATE || 35);      // 좋음: 일반 몹의 최고 드랍률(%)이 이 값 이상
 const ITEM_RATE_LOW = +(process.env.ITEMRATELOW || 20); // 보통: 이 값 이상 ITEM_RATE 미만. 그 아래는 뺀다
-const OBJ_SPAWNS = +(process.env.OBJSPAWNS || 8);     // 좋음: 오브젝트에서 줍는 퀘스트의 그 오브젝트가 지도에 이만큼 이상
-const OBJ_SPAWNS_LOW = +(process.env.OBJSPAWNSLOW || 4); // 보통: 이 값 이상. 그 아래는 뺀다
-const COMMON_DROPPERS = +(process.env.COMMON || 3);    // 드랍률을 모를 때: 일반 몹 드랍원이 이만큼 이상이면 보통(보충)
+const OBJ_SPAWNS = +(process.env.OBJSPAWNS || 8);     // 좋음: 오브젝트에서 줍는 퀘스트의 그 오브젝트가 지도에 이만큼 이상(그보다 적으면 보충)
 const KALIMDOR = new Set([331,400,405,406,440,357,15,16,361,490,618,1377,616,493,16651,1657,148,141,17,702,1116,978,987,2079,1216,2361]);
 const contOf = k => KALIMDOR.has(parseInt(k)) ? 'K' : 'E';
 
@@ -119,6 +117,20 @@ const DROPS = {};
   }
 }
 
+// 드랍률 표(Wowhead)는 클래식 지역 자료라서 하이잘 산·강물터 같은 포에버 새 지역의 아이템은 드랍률을 모른다.
+// 수집 퀘스트 중 드랍률 자료가 있는 것이 10% 미만인 지역(수집 퀘스트 8개 이상)을 "자료 없는 지역"으로 보고, 거르지 않는다.
+// 이런 지역은 퀘스트가 이어지는 연쇄 위주로 만든 새 콘텐츠라서 "모른다"를 "느리다"로 읽으면 연쇄가 끊긴다.
+const NODATA_ZONE = new Set();
+{
+  const stat = {};
+  for (const q of Q) {
+    if (!(q.races === 0 || (q.races & RACE_MASK)) || q.classes || q.skill) continue;
+    const its = objectivesOf(q).items; if (!its.length) continue;
+    const st = stat[q.zone] = stat[q.zone] || { n: 0, rate: 0 };
+    st.n++; if (DROPS[its[0][0]]) st.rate++;
+  }
+  for (const [z, st] of Object.entries(stat)) if (+z > 0 && st.n >= 8 && st.rate / st.n < 0.1) NODATA_ZONE.add(+z);
+}
 const isMyRace = q => q.races === 0 || (q.races & RACE_MASK);
 const badName = n => /NYI|REUSE|UNUSED|<|\[|DEPRECATED|Legacy Reward|유산 보상|장인의 계약서/i.test(n);
 
@@ -195,30 +207,34 @@ function itemSource(itemId) {
   if (objDrops && objDrops.length) return { src: 'object', spawns: objDrops.reduce((n, o) => n + objectSpawnCount(o), 0) };
   return { src: 'other' };   // 상점·제작·전달받는 아이템 등 출처를 알 수 없다
 }
-function classify(q) {
+function classify(q, noData = false) {
   if (TAG[q.id] === TAG_ESCORT || (q.flags & 1)) return { ok: false, reason: 'escort' };
   const { creatures, objects, items } = objectivesOf(q);
   if (!items.length) return { ok: true, tier: 1, kind: creatures.length ? 'kill' : objects.length ? 'object' : 'talk' };
 
-  // 수집 퀘스트: 가장 느린 아이템이 퀘스트의 속도를 정한다. tier 1 = 금방 끝남, tier 2 = 보통(보충용), 그보다 느리면 뺀다.
+  // 수집 퀘스트: 가장 느린 아이템이 퀘스트의 속도를 정한다. tier 1 = 금방 끝남, tier 2 = 보통(보충용), tier 3 = 느림(그래도 사냥보다 나을 때만).
   let slowest = null, tier = 1;
   for (const it of items) {
     const s = itemSource(it[0]);
     if (s.src === 'npc') {
-      if (s.rate < ITEM_RATE_LOW) return { ok: false, reason: 'slowDrop', drop: s.rate };
-      if (s.rate < ITEM_RATE) tier = 2;
+      if (s.rate < ITEM_RATE_LOW) { tier = 3; supplement.slowDrop++; }   // 느린 수집: 빼지 않고 마지막 순위로 둔다(사냥으로 메우는 것보다 낫다)
+      else if (s.rate < ITEM_RATE) tier = Math.max(tier, 2);
       slowest = slowest === null ? s.rate : Math.min(slowest, s.rate);
+    } else if (noData) {
+      // 드랍률 자료가 없는 새 지역: 느린지 알 수 없으므로 거르지 않는다(연쇄 퀘스트가 끊기지 않게)
+      supplement.noData++;
     } else if (s.src === 'npc-unknown') {
-      // 드랍률을 모르는 NPC 드랍. 그 퀘스트가 처치 목표도 함께 요구하면 처치하면서 얻는 것이라 받아들이고, 아니면 확인할 수 없어 뺀다.
+      // 드랍률을 모르는 NPC 드랍. 그 퀘스트가 처치 목표도 함께 요구하면 처치하면서 얻는 것이라 그대로 받아들인다.
+      // 아니면 모르는 것이지 느린 것이 아니므로 보충으로 내린다. 다만 드랍원이 전부 정예·희귀 몹이면 느리다고 보고 뺀다.
       if (!creatures.length) {
-        if (s.common < COMMON_DROPPERS) return { ok: false, reason: 'unknownDrop' };
-        tier = 2;      // 일반 몹 여러 종류가 떨어뜨리는 아이템: 확률은 모르지만 흔한 드랍으로 보고 보충으로만 쓴다
+        if (s.common === 0) { tier = 3; supplement.eliteDrop++; }       // 정예·희귀 몹 드랍뿐: 마지막 순위
+        else { tier = Math.max(tier, 2); supplement.unknownDrop++; }
       }
     } else if (s.src === 'object') {
-      if (s.spawns < OBJ_SPAWNS_LOW) return { ok: false, reason: 'scarceObject' };
-      if (s.spawns < OBJ_SPAWNS) tier = 2;
+      if (s.spawns < OBJ_SPAWNS) { tier = Math.max(tier, 2); supplement.scarceObject++; }       // 지도에 적은 오브젝트: 보충
     } else {
-      return { ok: false, reason: 'noSource' };
+      // 출처를 모르는 아이템(퀘스트로 받는 소모품, 다른 퀘스트의 보상, 제작·상점 등). 느린 수집이 아니라 "모르는 것"이라 보충으로 둔다.
+      tier = Math.max(tier, 2); supplement.noSource++;
     }
   }
   const kind = creatures.length ? 'kill' : 'item';
@@ -228,20 +244,28 @@ function classify(q) {
 // Build candidate set
 const C = [];
 const SEEN = new Map(), DUPS = new Map();
-const filtered = { zone: {}, escort: 0, slowDrop: 0, unknownDrop: 0, scarceObject: 0, noSource: 0 };
+const DIAGZ = new Set((process.env.DIAGZONE || '').split(',').filter(Boolean).map(Number));
+const REC = {};   // 퀘스트 ID → { name, lvl, req, zone, st }
+const filtered = { zone: {}, escort: 0 };           // 완전히 뺀 퀘스트(이 퀘스트를 선행으로 요구하는 뒤 퀘스트도 함께 빠진다)
+const supplement = { noData: 0, unknownDrop: 0, scarceObject: 0, noSource: 0, slowDrop: 0, eliteDrop: 0 };   // 모르거나 애매해서 보충으로 내린(또는 자료가 없어 거르지 않은) 퀘스트
 // 필터로 뺀 퀘스트. 이 퀘스트를 선행으로 요구하는 뒤 퀘스트는 받을 수 없으므로 함께 빠진다.
 const REMOVED = new Set();
 const HUBNAME = k => k === '33N' ? '가시덤불 골짜기 북부' : k === '33S' ? '가시덤불 골짜기 남부' : k.startsWith('D:') ? k.slice(2) : ZN[k];
 for (const q of Q) {
-  if (!isMyRace(q) || q.classes || q.skill || (q.special & 1) || q.minRep) continue;
-  if (q.lvl < 1 || q.lvl > 60 || badName(q.name) || badName(q.en)) continue;
-  if (RAID_OR_PVP.has(q.zone) || q.zone < 0) continue;
-  const hub = hubOf(q); if (!hub) continue;
-  if (hub.kind === 'zone' && SKIP_HUB.has(hub.id)) continue;
+  const rec = DIAGZ.has(q.zone) ? (REC[q.id] = { name: q.en, ko: q.name, lvl: q.lvl, req: q.req, zone: q.zone, st: '' }) : null;
+  const skip = why => { if (rec) rec.st = why; };
+  if (!isMyRace(q) || q.classes || q.skill || (q.special & 1) || q.minRep) { skip(!isMyRace(q) ? '다른 종족' : q.classes ? '직업 전용' : q.skill ? '전문기술' : (q.special & 1) ? '반복' : '평판 조건'); continue; }
+  if (q.lvl < 1 || q.lvl > 60 || badName(q.name) || badName(q.en)) { skip('레벨/이름'); continue; }
+  if (RAID_OR_PVP.has(q.zone) || q.zone < 0) { skip('공격대/전장'); continue; }
+  const hub = hubOf(q); if (!hub) { skip('지역 못 찾음'); continue; }
+  if (hub.kind === 'zone' && SKIP_HUB.has(hub.id)) { skip('시작 지역 제외'); continue; }
   q.baseXP = q.xp && q.xp.xp > 0 ? q.xp.xp : estXP(q.lvl);
   q.xpEstimated = !(q.xp && q.xp.xp > 0);
   q.hub = hub;
-  q.elite = hub.kind === 'dungeon' ? 'dungeon' : eliteOf(q);
+  // 필드 정예 퀘스트는 현상 수배처럼 혼자 할 수 있는 것이 섞여 있어 모두 동선에 넣는다. 던전 퀘스트만 따로 보여 준다.
+  const eo = hub.kind === 'dungeon' ? 'dungeon' : eliteOf(q);
+  q.elite = eo === 'dungeon' ? 'dungeon' : false;
+  q.eliteMark = eo === true;
   if (hub.kind === 'zone') {
     let key = String(hub.id);
     if (hub.id === 33) { const y = repY(q, 33); key = (y !== null && y > 50) || (y === null && q.lvl >= 41) ? '33S' : '33N'; }
@@ -252,15 +276,16 @@ for (const q of Q) {
     if (NOFILTER) {
       q.kind = 'any'; q.tier = 1;      // 비교용: 필터 없이 모든 퀘스트를 쓴다
     } else {
-      if (hub.kind === 'zone' && EXCLUDE_ZONE.has(hub.id)) { const n = ZN[hub.id]; filtered.zone[n] = (filtered.zone[n] || 0) + 1; REMOVED.add(q.id); continue; }
-      const c = classify(q);
-      if (!c.ok) { filtered[c.reason]++; REMOVED.add(q.id); continue; }
+      if (hub.kind === 'zone' && EXCLUDE_ZONE.has(hub.id)) { const n = ZN[hub.id]; filtered.zone[n] = (filtered.zone[n] || 0) + 1; REMOVED.add(q.id); skip('제외 지역'); continue; }
+      const c = classify(q, hub.kind === 'zone' && NODATA_ZONE.has(hub.id));
+      if (!c.ok) { filtered[c.reason]++; REMOVED.add(q.id); skip('거름:' + c.reason); continue; }
       q.kind = c.kind; q.drop = c.drop; q.tier = c.tier;
     }
     if (hub.kind === 'zone' && ALT_ZONE.has(hub.id)) q.alt = true;
   }
   const dk = q.hubKey + '|' + q.name + '|' + q.lvl;
-  if (SEEN.has(dk)) { DUPS.set(q.id, SEEN.get(dk)); continue; }
+  if (SEEN.has(dk)) { DUPS.set(q.id, SEEN.get(dk)); skip('같은 이름 중복'); continue; }
+  if (rec) rec.st = q.elite ? '정예/던전' : '후보(tier' + q.tier + (q.alt ? ',대안' : '') + ')';
   SEEN.set(dk, q.id);
   C.push(q);
 }
@@ -300,9 +325,9 @@ const prereqOK = q => {
   if (q.parent && (REMOVED.has(q.parent) || (byId[q.parent] && !done.has(q.parent)))) return false;
   return true;
 };
-let allowTier2 = false;   // 1순위만으로 동선이 끊길 때만 true
+let maxTier = 1;   // 쓸 수 있는 가장 낮은 순위. 1순위만으로 동선이 끊길 때만 2, 3으로 올린다
 const available = (hubKey, lvl) => C.filter(q => q.hubKey === hubKey && !done.has(q.id) && !blocked.has(q.id) && !q.elite
-  && ((q.tier === 1 && !q.alt) || allowTier2) && q.req <= lvl && q.lvl <= lvl + LEVEL_AHEAD + (allowTier2 ? 1 : 0) && prereqOK(q));
+  && q.tier <= maxTier && ((q.tier === 1 && !q.alt) || maxTier >= 2) && q.req <= lvl && q.lvl <= lvl + LEVEL_AHEAD + (maxTier >= 2 ? 1 : 0) && prereqOK(q));
 function gain(xp) { total += xp; into += xp; while (L < 60 && into >= XPN[L]) { into -= XPN[L]; L++; } if (L >= 60) into = 0; }
 function finish(q) { done.add(q.id); for (const e of (q.exclusive || [])) blocked.add(e); }
 
@@ -324,7 +349,7 @@ function simulateVisit(hubKey) {
 const hubs = [...new Set(C.filter(q => q.hub.kind === 'zone').map(q => q.hubKey))];
 const segments = [];
 let prev = process.env.PREV || '9';
-let tier2Segments = 0;
+let tier2Segments = 0, tier3Segments = 0;
 // 지금 레벨에서 갈 만한 방문을 고른다(없으면 null). 레벨이 낮을수록 지역에 퀘스트가 적어서 방문 최소 퀘스트 수를 줄인다.
 function chooseVisit() {
   const baseMin = L < 12 ? 3 : L < 25 ? 5 : MIN_VISIT;
@@ -332,7 +357,7 @@ function chooseVisit() {
   for (const h of hubs) {
     if (!inRange(parseInt(h), L)) continue;
     const v = simulateVisit(h);
-    const minVisit = allowTier2 ? (h === prev ? 2 : 5) : baseMin;
+    const minVisit = maxTier >= 2 ? (h === prev ? 2 : 5) : baseMin;
     if (v.list.length < minVisit) continue;
     if (v.xp / v.list.length < 0.55 * estXP(L)) continue; // mostly gray leftovers: not worth the trip
     v.score = v.xp / (v.list.length + (h === prev ? 0 : TRAVEL_K) + (prev && contOf(prev) !== contOf(h) ? CONT_K : 0));
@@ -348,12 +373,10 @@ function chooseVisit() {
   return visits.filter(v => v.score >= top * DENS).sort((a, b) => key(a) - key(b) || b.score - a.score)[0];
 }
 while (L < 60) {
-  allowTier2 = false;
-  let best = chooseVisit();
-  let usedTier2 = false;
-  if (!best) { allowTier2 = true; best = chooseVisit(); usedTier2 = !!best; }
+  let best = null, usedTier = 1;
+  for (const t of [1, 2, 3]) { maxTier = t; best = chooseVisit(); if (best) { usedTier = t; break; } }
   if (!best) {
-    allowTier2 = false;
+    maxTier = 1;
     // gap: no worthwhile solo questing -> dungeons / grinding for one level
     const startL = L, startInto = into; const need = XPN[L] - into;
     gain(need);
@@ -361,12 +384,13 @@ while (L < 60) {
     prev = null; continue;
   }
   const startL = L, startInto = into;
-  if (usedTier2) tier2Segments++;
-  allowTier2 = usedTier2;
+  if (usedTier >= 2) tier2Segments++;
+  if (usedTier === 3) tier3Segments++;
+  maxTier = usedTier;
   for (const { q, g } of best.list) { gain(Math.round(g * (1 + killOf(q)))); finish(q); }
-  allowTier2 = false;
+  maxTier = 1;
   segments.push({ hub: best.hubKey, cont: contOf(best.hubKey), name: HUBNAME(best.hubKey), startL, startPct: Math.round(100 * startInto / XPN[startL]), endL: L, endPct: L >= 60 ? 0 : Math.round(100 * into / XPN[L]), xp: best.xp,
-    quests: best.list.map(({ q, g, at }) => ({ id: q.id, name: q.name, lvl: q.lvl, req: q.req, xp: g, est: q.xpEstimated, at, kind: q.kind, ...(q.tier === 2 || q.alt ? { sub: true } : {}), ...(q.drop !== undefined ? { drop: q.drop } : {}) })) });
+    quests: best.list.map(({ q, g, at }) => ({ id: q.id, name: q.name, lvl: q.lvl, req: q.req, xp: g, est: q.xpEstimated, at, kind: q.kind, ...(q.tier >= 2 || q.alt ? { sub: true } : {}), ...(q.tier === 3 ? { slow: true } : {}), ...(q.eliteMark ? { elite: true } : {}), ...(q.drop !== undefined ? { drop: q.drop } : {}) })) });
   prev = best.hubKey;
   if (segments.length > 400) break;
 }
@@ -394,16 +418,18 @@ const kinds = {};
 for (const s of segments) for (const q of s.quests) kinds[q.kind] = (kinds[q.kind] || 0) + 1;
 const result = { generatedAt: new Date().toISOString(), source: { questieDB: (fs.readFileSync(A + 'QuestieDB/QuestieDB_Forever.toc', 'utf8').match(/## Version: (.+)/) || [])[1] || null },
   race: 'human',
-  params: { START_LEVEL, LEVEL_AHEAD, TRAVEL_K, KILL: KILL_ALL ?? KILL_BY_KIND.kill, KILL_TALK: KILL_ALL ?? KILL_BY_KIND.talk, KILL_OBJECT: KILL_ALL ?? KILL_BY_KIND.object, MIN_VISIT, DENS: +(process.env.DENS || 0.7), CLVL: +(process.env.CLVL || 6), ITEM_RATE, ITEM_RATE_LOW, OBJ_SPAWNS, OBJ_SPAWNS_LOW, COMMON_DROPPERS },
+  params: { START_LEVEL, LEVEL_AHEAD, TRAVEL_K, KILL: KILL_ALL ?? KILL_BY_KIND.kill, KILL_TALK: KILL_ALL ?? KILL_BY_KIND.talk, KILL_OBJECT: KILL_ALL ?? KILL_BY_KIND.object, MIN_VISIT, DENS: +(process.env.DENS || 0.7), CLVL: +(process.env.CLVL || 6), ITEM_RATE, ITEM_RATE_LOW, OBJ_SPAWNS },
   excludedZones: [...EXCLUDE_ZONE].map(id => ZN[id]),
-  filtered, kinds,
+  noDataZones: [...NODATA_ZONE].map(id => ZN[id]).filter(Boolean),
+  filtered, supplement, kinds,
   finalLevel: L, finalPct: L >= 60 ? 100 : Math.round(100 * into / XPN[L]), totalXP: total, segments, extras, overview,
   estimatedCount: C.filter(q => q.xpEstimated).length, candidateCount: C.length };
 fs.writeFileSync(process.env.OUT || path.join(__dirname, '..', 'data', 'route.json'), JSON.stringify(result, null, 1));
 console.log('final', L, result.finalPct + '%', 'segments', segments.length, 'cand', C.length, 'est', result.estimatedCount);
 for (const s of segments) console.log(`${s.startL}(${s.startPct}%) -> ${s.endL}(${s.endPct}%)  ${s.name}  ${s.quests.length}q  ${s.xp}xp`);
 console.log('quest XP total', segments.reduce((a,s)=>a+(s.gap?0:s.xp),0), 'gap XP', segments.reduce((a,s)=>a+(s.gap?s.xp:0),0));
-console.log('quest kinds', JSON.stringify(kinds), 'filtered', JSON.stringify(filtered), 'tier2 구간', tier2Segments, 'tier2 퀘스트', segments.reduce((n, s) => n + s.quests.filter(q => q.sub).length, 0), '/ gap', segments.filter(s => s.gap).length);
+console.log('드랍률 자료 없는 지역', [...NODATA_ZONE].map(id => ZN[id] || id).join(', '), '| 보충으로 내린', JSON.stringify(supplement));
+console.log('quest kinds', JSON.stringify(kinds), 'filtered', JSON.stringify(filtered), 'tier2+ 구간', tier2Segments, 'tier3 구간', tier3Segments, 'tier2 퀘스트', segments.reduce((n, s) => n + s.quests.filter(q => q.sub).length, 0), '/ gap', segments.filter(s => s.gap).length);
 
 if (process.env.DEBUG) {
   const rem = C.filter(q => !done.has(q.id) && !blocked.has(q.id));
@@ -412,4 +438,33 @@ if (process.env.DEBUG) {
     if (q.elite) add('elite:'+q.elite,q); else if (q.req > L) add('req',q); else if (q.lvl > L+LEVEL_AHEAD) add('lvl',q); else if (!prereqOK(q)) add('prereq',q); else add('other',q);
   }
   for (const [k,v] of Object.entries(why)) console.log(k, v.length, v.slice(0,6).map(q=>q.name+'('+q.lvl+','+HUBNAME(q.hubKey)+')').join(', '));
+}
+
+if (DIAGZ.size) {
+  const dead = new Set();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const q of C) {
+      if (dead.has(q.id) || q.elite) continue;
+      const bad = id => { const k = DUPS.get(id) ?? id; return REMOVED.has(k) || dead.has(k); };
+      const pg = q.preGroup || [], ps = q.preSingle || [];
+      if (pg.some(bad) || (ps.length && ps.every(bad)) || (q.parent && (REMOVED.has(q.parent) || dead.has(q.parent)))) { dead.add(q.id); changed = true; }
+    }
+  }
+  for (const z of DIAGZ) {
+    const list = Object.entries(REC).filter(([, r]) => r.zone === z);
+    const cnt = {};
+    for (const [id, r] of list) {
+      let st = r.st;
+      if (st.startsWith('후보')) {
+        const q = byId[id];
+        st = done.has(+id) ? '동선에 사용' : dead.has(+id) ? '선행 퀘스트가 빠져 받을 수 없음' : '후보인데 못 씀(' + st + ')';
+      }
+      cnt[st] = (cnt[st] || 0) + 1;
+    }
+    console.log('== 지역', z, ZN[z], '전체', list.length);
+    for (const [k, v] of Object.entries(cnt).sort((a, b) => b[1] - a[1])) console.log('  ', String(v).padStart(4), k);
+    const lv = {}; for (const [, r] of list) lv[r.lvl] = (lv[r.lvl] || 0) + 1; console.log('   레벨 분포', JSON.stringify(lv));
+  }
 }

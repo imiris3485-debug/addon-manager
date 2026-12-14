@@ -106,6 +106,7 @@ export default function LevelingPage() {
           <li>데이터: QuestieDB v{route.source.questieDB} · {new Date(route.generatedAt).toLocaleDateString('ko-KR')} 생성 · 후보 퀘스트 {fmt(route.candidateCount)}개</li>
           <li>가정: 퀘스트를 하며 잡는 몹 경험치는 처치·수집 퀘스트 보상의 {Math.round((route.params.KILL ?? 0.8) * 100)}%, 전달 퀘스트는 {Math.round((route.params.KILL_TALK ?? 0.15) * 100)}%, 내 레벨 +{route.params.LEVEL_AHEAD ?? 2}레벨 퀘스트까지 혼자 진행</li>
           {route.excludedZones && route.excludedZones.length > 0 && <li>뺀 지역: {route.excludedZones.join(', ')} (사람들이 잘 하지 않는 곳)</li>}
+          {route.noDataZones && route.noDataZones.length > 0 && <li>{route.noDataZones.join(', ')}: 드랍률 자료가 없는 새 지역이라 퀘스트를 거르지 않고 이어지는 순서대로 모두 넣었습니다.</li>}
           {gapPct > 0 && <li>퀘스트로 채워지지 않아 던전·사냥으로 메워야 하는 경험치가 전체의 약 {gapPct}%입니다. 보라색 구간을 보세요.</li>}
         </ul>
       </section>
@@ -207,7 +208,7 @@ export default function LevelingPage() {
       <section className="space-y-2">
         <h2 className="text-xl font-bold text-slate-100">지역별 퀘스트 현황</h2>
         <p className="text-sm text-slate-400">
-          얼라이언스가 혼자 할 수 있는 퀘스트만 셌습니다(정예·던전·직업·전문기술·반복 제외). 레벨대는 퀘스트 레벨의 하위 10%~상위 10%이고, 정예 퀘는 따로 센 숫자입니다.
+          얼라이언스가 혼자 할 수 있는 퀘스트만 셌습니다(던전·직업·전문기술·반복 제외). 레벨대는 퀘스트 레벨의 하위 10%~상위 10%이고, 정예 퀘는 그중 정예 표시가 붙은 개수입니다.
         </p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[28rem] border-collapse text-sm">
@@ -241,12 +242,13 @@ export default function LevelingPage() {
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-400">
           <li>PC 에 설치된 포에버용 QuestieDB 에서 퀘스트 레벨·최소 레벨·진영·종족·선행 퀘스트·NPC 위치를 읽었습니다. 경험치는 QuestieTrace 가 실제 플레이에서 모은 값을 우선 쓰고, 없으면 클래식 값, 그것도 없으면 같은 레벨 퀘스트의 중간값으로 추정했습니다(추정 {fmt(route.estimatedCount)}개, 표에 "추정"으로 표시).</li>
           <li><b className="text-slate-300">인간 기준</b>으로 노스샤이어 계곡 1레벨에서 시작합니다. 인간이 받을 수 있는 퀘스트만 넣었고, 다른 종족의 시작 지역(던 모로, 텔드랏실 등)은 뺐습니다.</li>
-          <li><b className="text-slate-300">오래 걸리는 퀘스트는 뺐습니다.</b> 호위 퀘스트, 정예·던전 퀘스트, 퀘스트 아이템 드랍률이 낮은 수집 퀘스트(Wowhead 드랍률 기준 일반 몹 최고 {route.params.ITEM_RATE_LOW ?? 20}% 미만), 드랍률을 알 수 없는 수집 퀘스트, 지도에 몇 개 없는 오브젝트를 모으는 퀘스트가 여기에 해당합니다. 처치·전달 퀘스트와 드랍률이 높은 수집 퀘스트({route.params.ITEM_RATE ?? 35}% 이상)가 중심입니다.</li>
-          <li><b className="text-slate-300">보충</b> 표시가 붙은 퀘스트는 빠른 퀘스트만으로는 동선이 끊길 때만 넣은 것입니다(드랍률 {route.params.ITEM_RATE_LOW ?? 20}~{route.params.ITEM_RATE ?? 35}%, 지도에 적은 오브젝트, 돌발톱 산맥·아즈샤라 같은 대안 지역). 건너뛰어도 됩니다. 선행 퀘스트를 뺀 경우 그 뒤 퀘스트도 함께 뺐습니다.</li>
+          <li><b className="text-slate-300">빠른 퀘스트부터 씁니다.</b> 처치·전달 퀘스트와 드랍률이 높은 수집 퀘스트({route.params.ITEM_RATE ?? 35}% 이상)를 먼저 넣고, 그것만으로 동선이 끊길 때만 아래 순서로 보충합니다. 호위 퀘스트와 던전 퀘스트는 뺐습니다.</li>
+          <li><b className="text-slate-300">정예</b> 표시가 붙은 퀘스트는 필드의 정예 퀘스트입니다(현상 수배처럼 혼자 할 수 있는 것도 있고, 파티가 필요한 것도 있습니다). 모두 넣었으니 어려우면 건너뛰세요.</li>
+          <li><b className="text-slate-300">보충</b> 표시가 붙은 퀘스트는 빠른 퀘스트만으로는 동선이 끊길 때만 넣은 것입니다(드랍률 {route.params.ITEM_RATE_LOW ?? 20}~{route.params.ITEM_RATE ?? 35}%, 지도에 적은 오브젝트, 돌발톱 산맥·아즈샤라 같은 대안 지역). 건너뛰어도 됩니다. <b className="text-slate-300">느림</b> 표시는 드랍률이 낮거나 정예 몹만 떨어뜨리는 수집 퀘스트인데, 던전·사냥으로 경험치를 메우는 것보다 낫다고 보고 마지막에 넣었습니다.</li>
           <li><b className="text-slate-300">뺀 지역</b>: 실리더스와 저주받은 땅 등. 와우 포에버 레벨링 가이드(games.gg, ExpCarry, SCUF, Warcraft Tavern)를 비교했을 때 주 동선에서 빠지거나, 버프 퀘스트·그룹 퀘스트 때만 들르는 곳이었습니다. 어느 가이드도 "가지 말라"고 직접 쓰지는 않아서 이 판단은 비교한 결과입니다. 지역마다 가이드가 권장하는 레벨 구간 안에서만 방문합니다.</li>
           <li>회색 퀘스트는 포에버 규칙으로 계산했습니다. 내 레벨보다 6 낮으면 80%, 7 낮으면 60%, 8 이상 낮으면 50%입니다. 레벨업에 필요한 경험치는 클래식 표를 썼습니다.</li>
           <li>처치 경험치는 가정입니다. 몹을 많이 잡는 처치·수집 퀘스트는 보상의 {Math.round((route.params.KILL ?? 0.8) * 100)}%, 전달 퀘스트는 {Math.round((route.params.KILL_TALK ?? 0.15) * 100)}%로 봤습니다. 직업·사냥 습관에 따라 달라서, 몹을 더 많이 잡는 편이면 던전/사냥 구간이 줄어듭니다.</li>
-          <li>빠른 퀘스트만 남기니 퀘스트로 채울 수 있는 경험치가 줄어, 그만큼은 보라색 던전/사냥 구간으로 메웁니다. 특히 40레벨 이후와 57~60레벨은 혼자 할 수 있는 일반 퀘스트가 적고 정예·던전 퀘스트가 중심입니다. 이동 거리는 지역 단위로만 반영했고 지역 안 동선·비행 경로·배 시간은 반영하지 않았습니다.</li>
+          <li>퀘스트로 채울 수 없는 경험치만 보라색 던전/사냥 구간으로 둡니다(있다면). 이동 거리는 지역 단위로만 반영했고 지역 안 동선·비행 경로·배 시간은 반영하지 않았습니다.</li>
         </ul>
         <p className="border-t border-slate-800 pt-3 text-xs text-slate-500">
           출처: 이 화면의 퀘스트 데이터는 <a className="underline hover:text-slate-300" href="https://github.com/Questie/Questie" target="_blank" rel="noopener noreferrer">Questie / QuestieDB</a>(GPL-3.0)에서 뽑아 계산한 것입니다.
@@ -289,7 +291,13 @@ function KindTag({ quest }: { quest: RouteQuest }) {
       <span className={`mr-1.5 rounded px-1.5 py-px text-[11px] ${k.cls}`}>
         {k.label}{quest.kind === 'item' && quest.drop !== undefined ? ` ${quest.drop}%` : ''}
       </span>
-      {quest.sub && (
+      {quest.elite && (
+        <span className="mr-1.5 rounded bg-rose-500/15 px-1.5 py-px text-[11px] text-rose-300" title="필드 정예 퀘스트입니다(현상 수배 등). 혼자 어려우면 건너뛰어도 됩니다.">정예</span>
+      )}
+      {quest.slow && (
+        <span className="mr-1.5 rounded border border-amber-700 px-1 py-px text-[11px] text-amber-400" title="드랍률이 낮거나 정예 몹만 떨어뜨리는 수집 퀘스트입니다. 사냥으로 메우는 것보다 낫다고 보고 마지막에 넣었습니다.">느림</span>
+      )}
+      {quest.sub && !quest.slow && (
         <span className="mr-1.5 rounded border border-slate-600 px-1 py-px text-[11px] text-slate-400" title="빠른 퀘스트만으로는 동선이 끊겨서 넣은 보충 퀘스트입니다(드랍률이 보통이거나 대안 지역의 퀘스트). 건너뛰어도 됩니다.">보충</span>
       )}
     </>

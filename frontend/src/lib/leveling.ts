@@ -19,6 +19,10 @@ export interface RouteQuest {
   drop?: number
   /** 보충 퀘스트: 빠른 퀘스트만으로는 동선이 끊겨서 넣은 것(드랍률이 보통이거나 대안 지역의 퀘스트) */
   sub?: boolean
+  /** 드랍률이 낮아 느릴 수 있는 퀘스트: 사냥으로 메우는 것보다 낫다고 보고 마지막에 넣은 것 */
+  slow?: boolean
+  /** 정예 퀘스트(현상 수배 등): 혼자 하기 어려울 수 있다 */
+  elite?: boolean
 }
 
 export type QuestKind = 'kill' | 'item' | 'object' | 'talk'
@@ -71,7 +75,9 @@ export interface RouteData {
   /** 처음부터 뺀 지역 이름 */
   excludedZones?: string[]
   /** 거른 퀘스트 수: 비선호 지역(지역 이름별)과 이유별 개수 */
-  filtered?: { zone: Record<string, number>; escort: number; slowDrop: number; unknownDrop: number; scarceObject: number; noSource: number }
+  filtered?: { zone: Record<string, number>; escort: number }
+  /** 드랍률 자료가 없는 지역 이름(거르지 않고 전부 사용) */
+  noDataZones?: string[]
   source: { questieDB: string }
   params: Record<string, number>
   finalLevel: number
