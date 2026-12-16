@@ -71,9 +71,10 @@ export default function LevelingPage() {
   const rewardXp = routeSegments.reduce((n, s) => n + s.xp, 0)
   const gapXp = route.segments.filter((s) => s.gap).reduce((n, s) => n + s.xp, 0)
   const gapPct = route.totalXP > 0 ? Math.round((gapXp / route.totalXP) * 100) : 0
+  const dgInfo = Object.fromEntries((route.dungeons ?? []).map((d) => [d.name, d]))
   const dungeons = Object.entries(route.extras)
     .filter(([, e]) => e.kind === 'dungeon' && e.max >= startLevel - 1)
-    .sort(([an, a], [bn, b]) => a.min - b.min || an.localeCompare(bn))
+    .sort(([an, a], [bn, b]) => (dgInfo[an]?.level ?? a.min) - (dgInfo[bn]?.level ?? b.min) || an.localeCompare(bn))
   const zones = Object.entries(route.overview)
     .filter(([, o]) => o.n >= 4)
     .sort(([an, a], [bn, b]) => a.p10 - b.p10 || an.localeCompare(bn))
@@ -171,13 +172,15 @@ export default function LevelingPage() {
 
       {/* 던전 퀘스트 */}
       <section className="space-y-2">
-        <h2 className="text-xl font-bold text-slate-100">던전 퀘스트</h2>
-        <p className="text-sm text-slate-400">던전을 한 번만 들어가서 끝낼 수 있는 퀘스트는 동선에 넣었습니다(구간 이름 옆 "던전" 표시). 이 표에는 넣지 못한 퀘스트만 있습니다: 같은 던전을 두 번 들어가야 열리는 연쇄 퀘스트, 던전을 찾을 수 없는 퀘스트 등. 경험치는 퀘스트 보상 기준(처치 경험치 제외)입니다.</p>
+        <h2 className="text-xl font-bold text-slate-100">던전 추천</h2>
+        <p className="text-sm text-slate-400">던전은 동선에 넣지 않았습니다(던전을 가지 않는다고 보고 동선을 짰고, 던전을 돌며 얻는 몹·퀘스트 경험치는 계산하지 않았습니다). 아래는 몇 레벨에 어디로 가면 좋은지 추천이고, 그 레벨에 맞춰 가면 동선보다 레벨이 더 빨리 오릅니다. 던전에 가면 이 퀘스트들을 같이 받아 가세요. 경험치는 퀘스트 보상 기준(처치 경험치 제외)입니다.</p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[28rem] border-collapse text-sm">
             <thead>
               <tr className="text-left text-xs text-slate-400">
+                <th className="px-2 py-1.5 text-right font-medium">추천 레벨</th>
                 <th className="px-2 py-1.5 font-medium">던전</th>
+                <th className="px-2 py-1.5 font-medium">입구 지역</th>
                 <th className="px-2 py-1.5 font-medium">퀘스트 레벨</th>
                 <th className="px-2 py-1.5 text-right font-medium">퀘스트</th>
                 <th className="px-2 py-1.5 text-right font-medium">보상 합계</th>
@@ -186,6 +189,7 @@ export default function LevelingPage() {
             <tbody>
               {dungeons.map(([name, d]) => (
                 <tr key={name} className="border-t border-slate-800 align-top">
+                  <td className="px-2 py-1.5 text-right tabular-nums" title={dgInfo[name]?.recommended ? '' : '정해진 추천 레벨이 없어 퀘스트 레벨 중간값으로 잡았습니다'}>{dgInfo[name] ? `${dgInfo[name].level}${dgInfo[name].recommended ? '' : '~'}` : '-'}</td>
                   <td className="px-2 py-1.5">
                     <details>
                       <summary className="cursor-pointer text-slate-100">{name}</summary>
@@ -196,6 +200,7 @@ export default function LevelingPage() {
                       </ul>
                     </details>
                   </td>
+                  <td className="px-2 py-1.5 text-slate-300">{dgInfo[name]?.area ?? '-'}</td>
                   <td className="px-2 py-1.5 tabular-nums">{d.min}-{d.max}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums">{d.n}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums">{fmt(d.xp)}</td>
@@ -243,11 +248,11 @@ export default function LevelingPage() {
         <h2 className="text-xl font-bold text-slate-100">계산 방법과 한계</h2>
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-400">
           <li>PC 에 설치된 포에버용 QuestieDB 에서 퀘스트 레벨·최소 레벨·진영·종족·선행 퀘스트·NPC 위치를 읽었습니다. 경험치는 QuestieTrace 가 실제 플레이에서 모은 값을 우선 쓰고, 없으면 클래식 값, 그것도 없으면 같은 레벨 퀘스트의 중간값으로 추정했습니다(추정 {fmt(route.estimatedCount)}개, 표에 "추정"으로 표시).</li>
-          {route.scheduled && <li><b className="text-slate-300">지역 졸업 방식</b>: 할 퀘스트를 먼저 정한 뒤, 지역에 들어가면 더 할 수 없을 때까지 하고 떠납니다(내 레벨 +4 퀘스트까지, 정예 퀘스트는 그 지역을 마무리할 때). 이미 지난 낮은 퀘스트를 하러 되돌아가지 않고, 다시 가는 경우는 다른 지역 퀘스트를 끝내야 새 퀘스트가 열릴 때, 레벨이 올라 새 퀘스트가 충분히 열렸을 때, 던전 때문에 잠깐 나갔을 때뿐입니다. 목표가 다른 지역에 있는 퀘스트("받는 곳" 표시)는 그 지역에 갔을 때 합니다. 던전은 보통 가는 레벨(영주의 전당 13, 죽음의 폐광 19, 스톰윈드 지하감옥 25 …)에 갑니다. 그리핀과 배는 타는 것으로 봤습니다.</li>}
+          {route.scheduled && <li><b className="text-slate-300">지역 수행 레벨</b>: 게임 지도에 표시된 지역별 수행 레벨(예: 그늘숲 18-30, 저습지 20-30) 안에서만 그 지역을 합니다. 순서는 내 흑마법사가 실제로 지역을 시작한 레벨을 따르고, 지역에 들어가면 더 할 수 없을 때까지 합니다(내 레벨 +4 퀘스트까지, 정예 퀘스트는 그 지역을 마무리할 때). 그리핀·배로 이동하니 재방문은 막지 않고, 던전으로 레벨이 올라 회색이 된 퀘스트도 목록에 넣었습니다(할지는 선택). 목표가 다른 지역에 있는 퀘스트("받는 곳" 표시)는 그 지역에 갔을 때 합니다. 던전은 동선에 넣지 않았고, 아래 "던전 추천" 표에 레벨만 적었습니다. 그리핀과 배는 타는 것으로 봤습니다.</li>}
           {route.played && <li><b className="text-slate-300">내 기록 기준</b>: 내 캐릭터 {route.played.characters}개가 실제로 한 퀘스트 중에서 인간이 받을 수 있는 것만 후보로 썼습니다. 57레벨까지는 두 번째로 키운 캐릭터의 기록을 기준으로 했습니다(먼저 키운 캐릭터는 동선이 어수선해서). 그 캐릭터가 한 퀘스트를 우선하고, 다른 캐릭터만 한 퀘스트는 그다음 순서이며, 그 캐릭터가 거치지 않은 낮은 레벨은 다른 캐릭터의 기록으로 이었습니다. 방문하는 지역과 레벨대도 같은 기준으로 기록에서 읽었습니다. 기록에 없는 퀘스트는 기록만으로 경험치가 모자랄 때만 "채움" 표시를 달고 넣었습니다. 기록은 PC 에서 한 번 읽어 퀘스트 번호별 개수만 남겼고, 캐릭터 이름 등은 이 화면에 없습니다.</li>}
           {route.played && <li><b className="text-slate-300">하이잘 산(57레벨~)</b>: 여명의 설원에서 넘어가 동굴 입구에서 시작해 영원의 정상까지 이동하며 퀘스트를 받고 수행하는 순서입니다. 순서는 내 캐릭터가 실제로 이동한 순서를 따랐고, 기록에 없는 퀘스트는 가장 가까운 퀘스트 자리에, 영원의 정상 근처는 맨 마지막에 넣었습니다.</li>}
           <li><b className="text-slate-300">인간 기준</b>으로 노스샤이어 계곡 1레벨에서 시작합니다. 인간이 받을 수 있는 퀘스트만 넣었고, 다른 종족의 시작 지역(던 모로, 텔드랏실 등)은 뺐습니다.</li>
-          <li><b className="text-slate-300">빠른 퀘스트부터 씁니다.</b> 처치·전달 퀘스트와 드랍률이 높은 수집 퀘스트({route.params.ITEM_RATE ?? 35}% 이상)를 먼저 넣고, 그것만으로 동선이 끊길 때만 아래 순서로 보충합니다. 호위 퀘스트는 뺐습니다. 던전 퀘스트는 한 번만 들어가서 끝낼 수 있는 것만 넣었습니다. 던전 앞에서 밖에서 할 수 있는 선행 퀘스트를 모두 끝내고(구간 맨 앞의 "준비" 표시), 그 던전의 퀘스트를 전부 받은 상태로 한 번 들어갑니다. 파티가 필요할 수 있습니다. 검은바위 나락의 치안대장 윈저 연쇄는 "탈옥!" 앞까지만 넣었습니다.</li>
+          <li><b className="text-slate-300">빠른 퀘스트부터 씁니다.</b> 처치·전달 퀘스트와 드랍률이 높은 수집 퀘스트({route.params.ITEM_RATE ?? 35}% 이상)를 먼저 넣고, 그것만으로 동선이 끊길 때만 아래 순서로 보충합니다. 호위 퀘스트는 뺐습니다. 던전 퀘스트는 동선에 넣지 않았습니다(던전을 돌며 덤으로 얻는 경험치).</li>
           <li><b className="text-slate-300">정예</b> 표시가 붙은 퀘스트는 필드의 정예 퀘스트입니다(현상 수배처럼 혼자 할 수 있는 것도 있고, 파티가 필요한 것도 있습니다). 모두 넣었으니 어려우면 건너뛰세요.</li>
           <li><b className="text-slate-300">보충</b> 표시가 붙은 퀘스트는 빠른 퀘스트만으로는 동선이 끊길 때만 넣은 것입니다(드랍률 {route.params.ITEM_RATE_LOW ?? 20}~{route.params.ITEM_RATE ?? 35}%, 지도에 적은 오브젝트, 돌발톱 산맥·아즈샤라 같은 대안 지역). 건너뛰어도 됩니다. <b className="text-slate-300">느림</b> 표시는 드랍률이 낮거나 정예 몹만 떨어뜨리는 수집 퀘스트인데, 던전·사냥으로 경험치를 메우는 것보다 낫다고 보고 마지막에 넣었습니다.</li>
           <li><b className="text-slate-300">뺀 지역</b>: 실리더스와 저주받은 땅 등. 와우 포에버 레벨링 가이드(games.gg, ExpCarry, SCUF, Warcraft Tavern)를 비교했을 때 주 동선에서 빠지거나, 버프 퀘스트·그룹 퀘스트 때만 들르는 곳이었습니다. 어느 가이드도 "가지 말라"고 직접 쓰지는 않아서 이 판단은 비교한 결과입니다. 지역마다 가이드가 권장하는 레벨 구간 안에서만 방문합니다.</li>
@@ -351,7 +356,7 @@ function SegmentRow({ segment: s, done, onToggle, route, detailRef }: {
       </summary>
       <div className="space-y-2 px-1 pb-4">
         {s.note && <p className="rounded bg-slate-800/60 px-2 py-1.5 text-xs text-slate-300">{s.note}</p>}
-        {s.gap ? <GapBody segment={s} route={route} /> : (
+        {s.gap ? <GapBody segment={s} route={route} /> : s.quests.length === 0 ? null : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[22rem] border-collapse text-sm">
               <thead>

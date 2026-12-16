@@ -34,8 +34,34 @@ const DUNGEON_SLOT = { '영주의 전당': 13, '죽음의 폐광': 19, '스톰�
   '가라앉은 도시': 42, '크롤도크 보루': 45, '줄파락': 46, '마라우돈': 48, '알카즈 감옥': 48, '가라앉은 사원': 52, '검은바위 나락': 55, '검은아귀 요새': 57 };
 let AHEAD_NOW = +(process.env.AHEAD || 2);
 const REENTER = process.env.REENTER !== undefined ? !!+process.env.REENTER : true;   // 졸업한 지역도 새 퀘스트가 충분히 열리면 다시 간다
-const STALE_ALL = +(process.env.STALEALL || 7);                                   // 졸업 방식: 내 레벨이 퀘스트 레벨보다 이만큼 넘게 높으면 그 퀘스트는 건너뛴다(회색 퀘스트를 일부러 하러 가지 않는다)
-const STALE = +(process.env.STALE || 6);                                           // 내 레벨이 퀘스트 레벨보다 이만큼 높으면 그 퀘스트는 안 한다
+const STALE_ALL = +(process.env.STALEALL || 99);                                   // 졸업 방식: 내 레벨이 퀘스트 레벨보다 이만큼 넘게 높으면 그 퀘스트는 건너뛴다(회색 퀘스트를 일부러 하러 가지 않는다)
+const STALE = +(process.env.STALE || 99);                                           // 내 레벨이 퀘스트 레벨보다 이만큼 높으면 그 퀘스트는 안 한다
+// 와우 포에버가 지도에 표시하는 지역별 퀘스트 수행 레벨(클라이언트 OpenMap 애드온 Data/Forever/Levels.lua, 워크래프트 위키 "Zones by level (original)").
+// 지역 ID 는 우리 ZN 기준. 사람들은 이 범위 안에서 그 지역을 마치고 졸업한다(그늘숲 18-30 이면 30레벨에 정예 퀘까지 하고 더 가지 않는다).
+const GAME_ZONE_LEVEL = {
+  36: [30, 40], 45: [30, 40], 3: [35, 45], 4: [45, 55], 28: [51, 58], 139: [53, 60], 267: [20, 30], 47: [40, 50], 51: [45, 50], 46: [50, 58],
+  12: [1, 10], 10: [18, 30], 38: [10, 20], 44: [15, 25], 33: [30, 45], 8: [35, 45], 40: [10, 20], 11: [20, 30],
+  148: [10, 20], 331: [18, 30], 400: [25, 35], 406: [15, 27], 405: [30, 40], 357: [40, 50], 15: [35, 45], 440: [40, 50], 16: [45, 55],
+  361: [48, 55], 490: [48, 55], 618: [55, 60], 16591: [35, 45], 616: [57, 60],
+};
+const winOf = h => GAME_ZONE_LEVEL[parseInt(h)] || null;
+const WIN_EARLY = +(process.env.WINEARLY || 2);   // 범위 시작보다 이만큼 일찍부터 간다
+const WIN_LATE = +(process.env.WINLATE || 1);     // 범위 끝을 이만큼 넘기면 그 지역은 졸업한 것으로 보고 다시 가지 않는다
+const WIN_SOFT = +(process.env.WINSOFT || 3);       // 범위 안에 할 곳이 없을 때, 범위 끝을 이만큼까지 넘긴 지역의 남은 퀘스트는 한다(그 이상은 사냥이 낫다)
+const WIN_PULL = +(process.env.WINPULL || 6);       // 할 곳이 없을 때(던전을 안 가서 경험치가 모자랄 때) 다음 지역을 범위 시작보다 이만큼 일찍부터 앞당겨 한다
+const PULL_AHEAD = +(process.env.PULLAHEAD || 2);   // 앞당길 때는 내 레벨 +STAY +이만큼 퀘스트까지 연다
+let lastPickStage = 0;
+const WIN_WRAP = +(process.env.WINWRAP || 3);     // 범위 끝 몇 레벨 전부터 그 지역 마무리(정예 포함, 범위 끝+5 레벨 퀘스트까지)를 한다
+// 던전 퀘스트는 동선에 넣지 않는다: 던전을 돌며 덤으로 얻는 경험치로 보고, 던전은 정한 레벨에 "한 번 돈다"(몹 경험치만 계산). DUNGEONQUESTS=1 이면 던전 퀘스트도 동선에 넣는다.
+const DUNGEON_QUESTS = !!+(process.env.DUNGEONQUESTS || 0);
+// 던전은 동선에 넣지 않는다: 던전을 가지 않는다고 보고 동선을 짜고, 던전은 몇 레벨에 어디로 가면 좋은지 별도 표(route.dungeons)로 추천만 한다.
+// DUNGEONRUNS=1 이면 정한 레벨에 던전을 한 번 도는 구간(몹 경험치 DUNGEON_LV)을 넣는다.
+const DUNGEON_RUNS = !!+(process.env.DUNGEONRUNS || 0);
+const DUNGEON_LV = +(process.env.DUNGEONLV || 0.3);   // 던전을 한 번 돌 때 몹에서 얻는 경험치: 그 레벨 필요 경험치의 이 배(가정)
+const MIN_PICK = +(process.env.MINPICK || 8);                 // 지역을 일부러 가려면 열린 퀘스트가 이만큼은 있어야 한다(범위 끝 무렵은 2개부터)
+const MIN_PICK_FALLBACK = +(process.env.MINPICKFB || 4);   // 갈 곳이 없을 때 낮추는 값(0 이면 낮추지 않고 사냥 구간)
+const FILL_ANY_ZONE = process.env.FILLANY !== undefined ? !!+process.env.FILLANY : true;   // 기록 캐릭터가 안 간 지역도 지역 수행 레벨이 있으면 "채움" 퀘스트를 쓸 수 있다(던전을 안 가서 모자란 경험치를 채운다)
+const FILL_KAL_LO = +(process.env.FILLKALLO || 30);       // 칼림도어 지역은 수행 레벨 시작이 이 값 이상일 때만 채움(그 아래(어둠해안·잿빛 골짜기 등)는 배를 타고 건너가야 해서 쓰지 않는다)
 const HOP_COST = +(process.env.HOP || 8);         // 지역을 옮길 때마다 드는 고정 비용(다시 들어가는 번거로움)
 const KEYMODE = process.env.KEYMODE || 'avg';   // avg: 퀘스트 레벨이 내 레벨에 맞는 지역, min: 가장 오래된 퀘스트가 있는 지역(기한이 가장 가까운 곳)부터
 const KT = +(process.env.KT || 1.5);            // 지역을 옮길 때 드는 비용(걸어서)
@@ -56,7 +82,7 @@ const TRAVEL_K = +(process.env.TRAVEL || 6);      // travel cost in "quest equiv
 //  - 필터를 끈 비교 실행(NOFILTER)은 종류를 구분할 수 없어 전체에 0.4(퀘스트를 거의 다 했을 때 1→60 에 맞는 값)를 쓴다.
 //  KILL 환경 변수를 주면 종류와 상관없이 그 값으로 통일한다.
 const KILL_ALL = process.env.KILL !== undefined ? +process.env.KILL : null;
-const KILL_BY_KIND = { kill: 0.8, item: 0.8, object: 0.2, talk: 0.15, any: 0.4 };
+const KILL_BY_KIND = { kill: 0.3, item: 0.3, object: 0.1, talk: 0.05, any: 0.3 };
 const killOf = q => KILL_ALL !== null ? KILL_ALL : (KILL_BY_KIND[q.kind] ?? 0.4);
 const MIN_VISIT = +(process.env.MINV || 16);
 const CONT_K = +(process.env.CONT || 8);
@@ -341,7 +367,7 @@ for (const q of Q) {
   const eo = hub.kind === 'dungeon' ? 'dungeon' : eliteOf(q);
   q.elite = eo === 'dungeon' ? 'dungeon' : false;
   // 한 번에 끝낼 수 있는 던전 퀘스트는 동선에 넣는다(던전 안 몹·보스를 잡는 일이라 드랍률은 따지지 않는다)
-  if (q.elite === 'dungeon' && singleRun(q)) { q.elite = false; q.dungeon = true; }
+  if (DUNGEON_QUESTS && q.elite === 'dungeon' && singleRun(q)) { q.elite = false; q.dungeon = true; }
   q.eliteMark = eo === true;
   if (hub.kind === 'zone') {
     let key = String(hub.id);
@@ -401,6 +427,11 @@ for (const q of Q) {
   if (rec) rec.st = q.elite ? '정예/던전' : '후보(tier' + q.tier + (q.alt ? ',대안' : '') + ')';
   SEEN.set(dk, q.id);
   C.push(q);
+}
+if (PLAY) {
+  const cnt = {};
+  for (const q of C) if (q.played > 0) cnt[q.hubKey] = (cnt[q.hubKey] || 0) + 1;
+  for (let i = C.length - 1; i >= 0; i--) { const q = C[i]; if (q.played === 0 && !q.elite && !OPEN_HUB.has(parseInt(q.hubKey)) && (cnt[q.hubKey] || 0) < 5 && !(FILL_ANY_ZONE && winOf(q.hubKey) && (contOf(q.hubKey) === 'E' || winOf(q.hubKey)[0] >= FILL_KAL_LO))) C.splice(i, 1); }   // 채움은 동부 왕국 지역과 40레벨 이상 칼림도어 지역만(1~40레벨에 배를 타고 건너가지 않는다)
 }
 const byId = Object.fromEntries(C.map(q => [q.id, q]));
 // 졸업 방식: 퀘스트 목표(몹·오브젝트·드랍 아이템)가 퀘스트가 속한 지역에는 없고 다른 지역에만 있으면, 그 퀘스트는 목표가 있는 지역에 갔을 때 한다.
@@ -485,8 +516,9 @@ const prereqOK = q => {
   return true;
 };
 let maxTier = 1;   // 쓸 수 있는 가장 낮은 순위. 1순위만으로 동선이 끊길 때만 2, 3으로 올린다
+const wrapOpen = (q, lvl) => { if (!GRAD || q.hubKey.startsWith('D:')) return false; const w = winOf(q.hubKey); return !!w && lvl >= w[1] - WIN_WRAP && q.lvl <= w[1] + 5; };
 const available = (hubKey, lvl) => C.filter(q => q.hubKey === hubKey && !done.has(q.id) && !blocked.has(q.id) && !q.elite
-  && q.tier <= maxTier && ((q.tier === 1 && !q.alt) || maxTier >= 2) && q.req <= lvl && q.lvl <= lvl + AHEAD_NOW + (maxTier >= 2 ? 1 : 0) && !(GRAD && lvl - q.lvl > STALE_ALL) && prereqOK(q));
+  && q.tier <= maxTier && ((q.tier === 1 && !q.alt) || maxTier >= 2) && q.req <= lvl && (q.lvl <= lvl + AHEAD_NOW + (maxTier >= 2 ? 1 : 0) || wrapOpen(q, lvl)) && !(GRAD && lvl - q.lvl > STALE_ALL) && prereqOK(q));
 function gain(xp) { total += xp; into += xp; while (L < 60 && into >= XPN[L]) { into -= XPN[L]; L++; } if (L >= 60) into = 0; }
 function finish(q) { done.add(q.id); for (const e of (q.exclusive || [])) blocked.add(e); }
 
@@ -756,8 +788,10 @@ function commitSegment(best, usedTier) {
   if (usedTier >= 3) tier3Segments++;
   maxTier = usedTier;
   for (const { q, g } of best.list) { gain(Math.round(g * (1 + killOf(q)))); finish(q); }
+  let dungeonMob = 0;
+  if (String(best.hubKey).startsWith('D:') && L < 60) { dungeonMob = Math.round(DUNGEON_LV * XPN[L]); gain(dungeonMob); }
   maxTier = 1;
-  segments.push({ ...(best.hubKey === '616' ? { note: '여명의 설원에서 하이잘 산으로 넘어와 동굴 입구에서 시작해 영원의 정상까지 이동하면서 퀘스트를 받고 수행합니다. 목록은 이동 순서입니다.' } : {}), hub: best.hubKey, cont: contOf(best.hubKey), name: HUBNAME(best.hubKey), startL, startPct: Math.round(100 * startInto / XPN[startL]), endL: L, endPct: L >= 60 ? 0 : Math.round(100 * into / XPN[L]), xp: best.xp,
+  segments.push({ ...(dungeonMob ? { mobXp: dungeonMob } : {}), ...(best.hubKey === '616' ? { note: '여명의 설원에서 하이잘 산으로 넘어와 동굴 입구에서 시작해 영원의 정상까지 이동하면서 퀘스트를 받고 수행합니다. 목록은 이동 순서입니다.' } : {}), hub: best.hubKey, cont: contOf(best.hubKey), name: HUBNAME(best.hubKey), startL, startPct: Math.round(100 * startInto / XPN[startL]), endL: L, endPct: L >= 60 ? 0 : Math.round(100 * into / XPN[L]), xp: best.xp,
     quests: best.list.map(({ q, g, at }) => ({ id: q.id, name: q.name, lvl: q.lvl, req: q.req, xp: g, est: q.xpEstimated, at, kind: q.kind, ...(q.tier >= 2 || q.alt ? { sub: true } : {}), ...(q.tier === 3 ? { slow: true } : {}), ...(q.eliteMark ? { elite: true } : {}), ...(q.dungeon ? { dungeon: true } : {}), ...(q.played !== undefined && PLAY ? { played: q.played } : {}), ...(TRIP_FROM[q.id] ? { giver: HUBNAME(TRIP_FROM[q.id]) } : {}), ...(q.hubKey !== best.hubKey ? { prep: HUBNAME(q.hubKey) } : {}), ...(q.drop !== undefined ? { drop: q.drop } : {}) })) });
   prev = best.hubKey;
 }
@@ -765,7 +799,8 @@ function commitSegment(best, usedTier) {
 // ---- 졸업 방식 계산
 function runGraduation() {
   const median = h => { const a = C.filter(q => q.hubKey === h && !q.elite).map(q => q.lvl).sort((x, y) => x - y); return a[Math.floor(a.length / 2)] || 30; };
-  const slots = hubs.filter(h => h.startsWith('D:')).map(h => ({ hub: h, lvl: DUNGEON_SLOT[h.slice(2)] ?? median(h), dead: false })).sort((x, y) => x.lvl - y.lvl);
+  const slots = !(DUNGEON_RUNS || DUNGEON_QUESTS) ? [] : (DUNGEON_QUESTS ? hubs.filter(h => h.startsWith('D:')).map(h => ({ hub: h, lvl: DUNGEON_SLOT[h.slice(2)] ?? median(h), dead: false }))
+    : Object.entries(DUNGEON_SLOT).map(([name, lvl]) => ({ hub: 'D:' + name, lvl, dead: false }))).sort((x, y) => x.lvl - y.lvl);
   const grad = new Set(), leftStep = {}, doneStep = new Map();
   let active = hubs.includes('9') ? '9' : null, step = 0;       // 노스샤이어에서 시작
   const commit = v => { const idx = step++; for (const x of v.list) doneStep.set(x.q.id, idx); commitSegment(v, 1); };
@@ -775,6 +810,7 @@ function runGraduation() {
   const errandHub = () => {
     for (const h of grad) {
       if (h === '616') continue;
+      const w = winOf(h); if (w && L > w[1] + WIN_LATE + 2) continue;           // 졸업한 지역(범위가 한참 지난)은 한두 개 때문에 다시 가지 않는다
       AHEAD_NOW = AHEAD_STAY;
       for (const q of available(h, L)) {
         const pre = [...(q.preGroup || []), ...(q.preSingle || []), ...(q.parent ? [q.parent] : [])].map(id => byId[DUPS.get(id) ?? id]).filter(Boolean);
@@ -783,29 +819,59 @@ function runGraduation() {
     }
     return null;
   };
-  const pickNext = () => {
-    AHEAD_NOW = AHEAD_STAY;
+  // 기준 캐릭터(흑마법사)가 실제로 한 지역 순서: 퀘스트 완료 순서대로 같은 지역을 묶고(3개 미만 끼어들기는 무시), 그 지역을 시작한 레벨을 모은다
+  const agenda = {};
+  if (PLAY && MAIN >= 0) {
+    const tl = [];
+    for (const [id, pl] of Object.entries(PLAY.quests)) {
+      const k = pl.chars.indexOf(MAIN); if (k < 0 || pl.order[k] === undefined || !pl.levels[k]) continue;
+      const q = byId[id];
+      tl.push({ o: pl.order[k], lv: pl.levels[k], g: q && !q.elite && !q.hubKey.startsWith('D:') ? parseInt(q.hubKey) : null });
+    }
+    tl.sort((x, y) => x.o - y.o);
+    let runs = [];
+    for (const e of tl) { if (e.g === null) continue; const last = runs[runs.length - 1]; if (last && last.g === e.g) last.n++; else runs.push({ g: e.g, n: 1, lo: e.lv }); }
+    const merged = [];
+    for (const r0 of runs.filter(r1 => r1.n >= 3)) { const last = merged[merged.length - 1]; if (last && last.g === r0.g) last.n += r0.n; else merged.push({ ...r0 }); }
+    for (const r0 of merged) (agenda[r0.g] = agenda[r0.g] || []).push(r0.lo);
+  }
+  const pickNext = (stage = 0) => {      // 0: 지역 수행 레벨 안, 1: 다음 지역 퀘스트를 앞당김, 2: 범위를 조금 지난 지역의 남은 퀘스트
+    AHEAD_NOW = AHEAD_STAY + (stage === 1 ? PULL_AHEAD : 0);
     const cand = [];
     for (const h of hubs) {
       if (h.startsWith('D:') || h === '616') continue;
       if (grad.has(h) && !REENTER) continue;
       if (h === '618' && L < 56) continue;                     // 하이잘 산 바로 앞에 간다
+      const w = winOf(h);
+      if (w && (L < w[0] - (stage === 0 ? WIN_EARLY : WIN_PULL) || L > w[1] + (stage === 2 ? WIN_SOFT : WIN_LATE))) continue;   // 그 지역을 하는 레벨이 아니다
       const av = available(h, L).filter(q => L - q.lvl <= STALE); if (!av.length) continue;       // 너무 낮아진 퀘스트(회색)는 안 한다
       const rem = remaining(h).map(q => q.lvl).sort((x, y) => x - y);
-      cand.push({ h, n: av.length, lo: rem[Math.floor(rem.length * 0.25)], d: geo.dist(prev, h) });
+      // 순서: 흑마법사가 그 지역을 시작한 레벨(지금 레벨 -2 이후 중 가장 이른 것), 없으면 지역 수행 레벨 범위의 가운데
+      const st = (agenda[parseInt(h)] || []).find(x => x >= L - 2);
+      cand.push({ h, last: !!w && L >= w[1] - 1, n: av.length, lo: st !== undefined ? st : w ? (w[0] + w[1]) / 2 : rem[Math.floor(rem.length * 0.25)] + 6, d: geo.dist(prev, h) });
     }
     if (L >= 56) { const w = cand.find(c => c.h === '618'); if (w) return w.h; }
-    for (const minReady of [L < 12 ? 3 : L < 25 ? 5 : 8, 3, 1]) {
-      const ok = cand.filter(c => c.n >= minReady);
-      if (ok.length) return ok.sort((x, y) => (x.lo + 0.35 * x.d) - (y.lo + 0.35 * y.d))[0].h;
+    for (const minReady of (stage > 0 ? [3] : [L < 12 ? 3 : MIN_PICK, ...(MIN_PICK_FALLBACK ? [MIN_PICK_FALLBACK] : [])])) {
+      const ok = cand.filter(c => c.n >= minReady || (c.last && c.n >= 2));
+      if (ok.length) { lastPickStage = stage; return ok.sort((x, y) => (x.lo + 0.35 * x.d) - (y.lo + 0.35 * y.d))[0].h; }
     }
-    return null;
+    return stage < 2 ? pickNext(stage + 1) : null;               // 범위 안에 할 곳이 없으면 → 다음 지역 퀘스트를 앞당김 → 범위를 조금 지난 지역의 남은 퀘스트 → 사냥
   };
   let guard = 0;
   while (L < 60 && guard++ < 400) {
     maxTier = 1;
     // 던전은 사람들이 가는 레벨이 되면 간다
     const slot = slots.find(x => !x.dead && x.lvl <= L);
+    if (slot && !DUNGEON_QUESTS) {
+      // 던전 퀘스트는 빼고 던전을 한 번 돈 몹 경험치만 더한다
+      slot.dead = true;
+      const startL = L, startInto = into, mob = Math.round(DUNGEON_LV * XPN[L]);
+      gain(mob);
+      segments.push({ hub: slot.hub, cont: contOf(slot.hub), name: HUBNAME(slot.hub), mobXp: mob, note: '던전을 한 번 도는 구간입니다. 던전 퀘스트는 동선에 넣지 않았고(하면 덤), 던전을 돌며 몹에서 얻는 경험치만 계산했습니다.',
+        startL, startPct: Math.round(100 * startInto / XPN[startL]), endL: L, endPct: L >= 60 ? 0 : Math.round(100 * into / XPN[L]), xp: 0, quests: [] });
+      prev = slot.hub; active = active;
+      continue;
+    }
     if (slot) {
       slot.dead = true; AHEAD_NOW = 6;                     // 던전 퀘스트는 던전 몹 레벨이라 레벨 창을 넓게 본다
       const v = simulateVisit(slot.hub);
@@ -816,7 +882,9 @@ function runGraduation() {
     if (L >= 57 && available('616', L).length) { AHEAD_NOW = AHEAD_STAY; const v = simulateVisit('616'); if (v.list.length) { commit(v); grad.add('616'); leftStep['616'] = step; active = null; continue; } }
     const er = errandHub();
     AHEAD_NOW = AHEAD_STAY;
+    lastPickStage = 0;
     const hub = er || (active && available(active, L).length ? active : pickNext());
+    AHEAD_NOW = AHEAD_STAY + (!er && hub !== active && lastPickStage === 1 ? PULL_AHEAD : 0);
     if (!hub) {
       // 할 수 있는 퀘스트가 없다: 던전/사냥 구간으로 한 레벨 채운다
       const startL = L, startInto = into; const need = XPN[L] - into; gain(need);
@@ -831,6 +899,11 @@ function runGraduation() {
     else if (!er) { grad.add(hub); leftStep[hub] = step; active = null; }    // 더 할 수 없다: 졸업
   }
   AHEAD_NOW = LEVEL_AHEAD;
+  if (process.env.DIAGREM) {      // 디버그: 못 한 퀘스트를 지역별로
+    const m = {};
+    for (const q of C) if (!q.elite && !done.has(q.id)) { const o = m[q.hubKey] = m[q.hubKey] || { n: 0, lv: [] }; o.n++; o.lv.push(q.lvl); }
+    for (const [h, o] of Object.entries(m).sort((a, b) => b[1].n - a[1].n)) console.log('남음', HUBNAME(h), winOf(h) ? JSON.stringify(winOf(h)) : '', o.n, '레벨', Math.min(...o.lv) + '~' + Math.max(...o.lv));
+  }
 }
 if (GRAD) runGraduation();
 while (!GRAD && L < 60) {
@@ -868,6 +941,17 @@ for (const q of C) if (q.elite) {
   (extras[k] = extras[k] || { kind: q.hub.kind, n: 0, xp: 0, min: 99, max: 0, quests: [] });
   const e = extras[k]; e.n++; e.xp += q.baseXP; e.min = Math.min(e.min, q.lvl); e.max = Math.max(e.max, q.lvl); e.quests.push({ id: q.id, name: q.name, lvl: q.lvl, xp: q.baseXP, est: q.xpEstimated });
 }
+// 던전 추천: 몇 레벨에 어디로 가면 좋은지(동선에는 넣지 않는다)
+const dungeons = [];
+for (const [k, e] of Object.entries(extras)) {
+  if (e.kind !== 'dungeon') continue;
+  const host = geo.DUNGEON_HOST[k];
+  // 입구 지역 이름: 거리 계산용 호스트(geo.js)와 별개로 화면에 보이는 이름. 그래프에 없는 던전은 알려진 위치를 직접 적었다.
+  const AREA_NAME = { TIR: '티리스팔 숲', '33S': '가시덤불 골짜기', '와일링 동굴': '불모의 땅', '가시덩굴 우리': '불모의 땅', '가시덩굴 구릉': '불모의 땅' };
+  const area = AREA_NAME[k] ?? (host === undefined ? null : AREA_NAME[host] ?? (ZN[host] || String(host)));
+  dungeons.push({ name: k, level: DUNGEON_SLOT[k] ?? Math.round((e.min + e.max) / 2), area, n: e.n, xp: e.xp, min: e.min, max: e.max, recommended: DUNGEON_SLOT[k] !== undefined });
+}
+dungeons.sort((a, b) => a.level - b.level);
 // Zone overview
 const overview = {};
 for (const q of C) if (!q.elite) { const k = HUBNAME(q.hubKey); const o = overview[k] = overview[k] || { n: 0, xp: 0, lv: [] }; o.n++; o.xp += q.baseXP; o.lv.push(q.lvl); }
@@ -877,10 +961,11 @@ const kinds = {};
 for (const s of segments) for (const q of s.quests) kinds[q.kind] = (kinds[q.kind] || 0) + 1;
 const result = { generatedAt: new Date().toISOString(), played: PLAY ? { characters: PLAY.characters.length, main: MAIN >= 0 } : null, scheduled: !!SETIDS, source: { questieDB: (fs.readFileSync(A + 'QuestieDB/QuestieDB_Forever.toc', 'utf8').match(/## Version: (.+)/) || [])[1] || null },
   race: 'human',
-  params: { START_LEVEL, LEVEL_AHEAD, TRAVEL_K, KILL: KILL_ALL ?? KILL_BY_KIND.kill, KILL_TALK: KILL_ALL ?? KILL_BY_KIND.talk, KILL_OBJECT: KILL_ALL ?? KILL_BY_KIND.object, MIN_VISIT, DENS: +(process.env.DENS || 0.7), CLVL: +(process.env.CLVL || 6), ITEM_RATE, ITEM_RATE_LOW, OBJ_SPAWNS },
+  params: { START_LEVEL, LEVEL_AHEAD, TRAVEL_K, KILL: KILL_ALL ?? KILL_BY_KIND.kill, KILL_TALK: KILL_ALL ?? KILL_BY_KIND.talk, KILL_OBJECT: KILL_ALL ?? KILL_BY_KIND.object, MIN_VISIT, DENS: +(process.env.DENS || 0.7), CLVL: +(process.env.CLVL || 6), ITEM_RATE, ITEM_RATE_LOW, OBJ_SPAWNS, DUNGEON_LV },
   travel: (() => { let steps = 0, moves = 0, pv = null; for (const sg of segments) { if (!sg.hub) continue; if (pv !== null && pv !== sg.hub) { steps += geo.dist(pv, sg.hub); moves++; } pv = sg.hub; } return { steps, moves }; })(),
   excludedZones: [...EXCLUDE_ZONE].map(id => ZN[id]),
   noDataZones: [...NODATA_ZONE].map(id => ZN[id]).filter(Boolean),
+  dungeons,
   filtered, supplement, kinds,
   finalLevel: L, finalPct: L >= 60 ? 100 : Math.round(100 * into / XPN[L]), totalXP: total, segments, extras, overview,
   estimatedCount: C.filter(q => q.xpEstimated).length, candidateCount: C.length };
@@ -893,7 +978,7 @@ if (SELECT) {
   const ids = segments.flatMap(sg => sg.quests.map(q => q.id));
   // 던전 퀘스트는 기록 캐릭터가 한 것이면(한 번에 끝낼 수 있는 것) 모두 집합에 넣는다. 가는 레벨은 배치 단계에서 정한다.
   const have = new Set(ids);
-  for (const q of C) if (q.dungeon && !have.has(q.id)) ids.push(q.id);
+  if (DUNGEON_QUESTS) for (const q of C) if (q.dungeon && !have.has(q.id)) ids.push(q.id);
   fs.writeFileSync(SET_FILE, JSON.stringify({ note: '동선에 들어갈 퀘스트 집합(선정 단계 SELECT=1 의 결과). plan.js 는 이 집합을 고정하고 수행 순서·시점만 다시 짠다.', ids }));
   console.log('선정 단계: 퀘스트', ids.length, '개를', SET_FILE, '에 저장');
 }

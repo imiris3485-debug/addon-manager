@@ -59,6 +59,20 @@ export interface ExtraQuest {
   est: boolean
 }
 
+/** 던전 추천: 몇 레벨에 어디로 가면 좋은지(동선에는 넣지 않는다) */
+export interface RouteDungeon {
+  name: string
+  /** 추천 레벨. recommended 가 false 면 그 던전 퀘스트 레벨의 중간값으로 정한 추정 */
+  level: number
+  recommended: boolean
+  /** 던전 입구가 있는 지역 */
+  area: string | null
+  n: number
+  xp: number
+  min: number
+  max: number
+}
+
 /** 동선에서 뺀 퀘스트 묶음. 키는 던전 이름 또는 "지역 이름 (정예)". */
 export interface RouteExtra {
   kind: 'dungeon' | 'zone'
@@ -86,6 +100,8 @@ export interface RouteData {
   played?: { characters: number; main?: boolean } | null
   /** true = 퀘스트 집합을 고정하고 수행 시점만 적정 레벨에 맞춰 다시 짠 결과 */
   scheduled?: boolean
+  /** 던전 추천 표(동선에는 넣지 않음) */
+  dungeons?: RouteDungeon[]
   /** 지역 이동: steps 걸은 지역 경계 수, moves 지역 옮긴 횟수(걸어서) */
   travel?: { steps: number; moves: number }
   /** 처음부터 뺀 지역 이름 */
