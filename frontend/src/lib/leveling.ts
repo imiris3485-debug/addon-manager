@@ -100,6 +100,8 @@ export interface RouteData {
   played?: { characters: number; main?: boolean } | null
   /** true = 퀘스트 집합을 고정하고 수행 시점만 적정 레벨에 맞춰 다시 짠 결과 */
   scheduled?: boolean
+  /** true = 기준 캐릭터가 실제로 한 지역 순서를 그대로 옮긴 동선 */
+  replay?: boolean
   /** 던전 추천 표(동선에는 넣지 않음) */
   dungeons?: RouteDungeon[]
   /** 지역 이동: steps 걸은 지역 경계 수, moves 지역 옮긴 횟수(걸어서) */

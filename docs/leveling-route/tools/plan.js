@@ -20,9 +20,12 @@ const OPEN_HUB = new Set([9, 12, 616]);
 // 2단계 계산: ① 선정(SELECT=1): 기록 기준으로 동선에 넣을 퀘스트 집합을 정해 data/quest-set.json 에 저장한다.
 // ② 배치(기본): 그 집합을 고정하고 수행 순서·시점만 다시 짠다. 퀘스트는 적정 레벨에 하고, 던전도 마찬가지로 배치하며, 지역 이동을 줄이는 것이 목표다.
 // SET=파일 로 집합 파일을 바꿀 수 있고, 집합 파일이 없으면 선정 단계처럼 계산한다.
+const MAIN = !PLAY ? -1 : process.env.MAIN !== undefined ? +process.env.MAIN : PLAY.characters.map((c, i) => ({ c, i })).filter(x => x.c.levelMax >= 50).sort((a, b) => b.c.levelMin - a.c.levelMin)[0]?.i ?? -1;
+// 재현(기본): 기준 캐릭터(흑마법사)가 실제로 한 지역 순서를 그대로 동선으로 쓴다. 자동 배치를 하려면 NOREPLAY=1.
+const REPLAY = !!PLAY && MAIN >= 0 && !process.env.NOREPLAY;
 const SET_FILE = process.env.SET || __dirname + '/../data/quest-set.json';
 const SELECT = !!process.env.SELECT;
-const SETIDS = (!SELECT && fs.existsSync(SET_FILE)) ? new Set(JSON.parse(fs.readFileSync(SET_FILE, 'utf8')).ids) : null;
+const SETIDS = (!REPLAY && !SELECT && fs.existsSync(SET_FILE)) ? new Set(JSON.parse(fs.readFileSync(SET_FILE, 'utf8')).ids) : null;
 const geo = require('./geo');                     // 걸어서 이동하는 지역 사이 거리
 const TRAVEL_W = +(process.env.TRAVELW || 3);    // 이동 거리 1(맞닿은 지역 하나 건너기)당 비용. 클수록 이동을 줄이려고 퀘스트를 늦게/일찍 한다
 const SMALL_BAN = process.env.SMALLBAN !== undefined ? !!+process.env.SMALLBAN : false;   // 지역 퀘스트 몇 개 때문에 일부러 가는 방문을 막는다(0 이면 허용)
@@ -71,7 +74,6 @@ const LATE_D = +(process.env.LATED || 4);   // 던전은 그보다 일찍(퀘스
 const LATE = +(process.env.LATE || 5);       // 내 레벨이 퀘스트 레벨보다 이만큼 높아지면 그 퀘스트가 있는 지역을 서둘러 간다(회색 감소는 6부터)
 // 57레벨까지의 기준 캐릭터. 60레벨 캐릭터는 먼저 키워서 동선이 지저분해, 두 번째로 키운 캐릭터(기록이 50~59레벨에서 끝나는 것)의 기록을 기준으로 삼는다.
 // MAIN=번호 로 바꿀 수 있고, 없으면(-1) 모든 캐릭터를 똑같이 본다.
-const MAIN = !PLAY ? -1 : process.env.MAIN !== undefined ? +process.env.MAIN : PLAY.characters.findIndex(c => c.levelMax >= 50 && c.levelMax < 60);
 const START_LEVEL = +(process.env.START || 1);
 const NOFILTER = !!process.env.NOFILTER;           // 비교용: 비선호 지역·느린 퀘스트 필터를 끄고 모든 퀘스트를 쓴다
 const RACE_MASK = +(process.env.RACE || 1);       // 종족 마스크: 1 인간, 4 드워프, 8 나이트 엘프, 64 노움
@@ -562,7 +564,7 @@ if (hyjal.length) {
   if (PLAY) {
     // 캐릭터마다 하이잘 퀘스트를 한 순서를 0~1 로 바꿔 평균
     const per = PLAY.characters.map(() => []);
-    for (const q of hyjal) { const pl = PLAY.quests[q.id]; if (pl) pl.chars.forEach((ci, k) => { if (pl.order[k] !== undefined) per[ci].push({ q, o: pl.order[k] }); }); }
+    for (const q of hyjal) { const pl = PLAY.quests[q.id]; if (pl) pl.chars.forEach((ci, k) => { if (pl.order[k] != null) per[ci].push({ q, o: pl.order[k] }); }); }
     const acc = new Map();
     per.forEach(list => { list.sort((a, b) => a.o - b.o); list.forEach((x, i) => { const v = list.length > 1 ? i / (list.length - 1) : 0.5; const a = acc.get(x.q.id) || []; a.push(v); acc.set(x.q.id, a); }); });
     for (const q of hyjal) { const a = acc.get(q.id); const pos = hyjalPos(q); if (a && pos) { q.pathP = a.reduce((x, y) => x + y, 0) / a.length; anchored.push({ q, pos }); } }
@@ -905,8 +907,61 @@ function runGraduation() {
     for (const [h, o] of Object.entries(m).sort((a, b) => b[1].n - a[1].n)) console.log('남음', HUBNAME(h), winOf(h) ? JSON.stringify(winOf(h)) : '', o.n, '레벨', Math.min(...o.lv) + '~' + Math.max(...o.lv));
   }
 }
-if (GRAD) runGraduation();
-while (!GRAD && L < 60) {
+// ---- 재현: 흑마법사의 실제 순서
+function runReplay() {
+  AHEAD_NOW = 4; maxTier = 3;
+  const at57 = 57, seen = new Set(), pre = [], timed = [];
+  for (const [id, pl] of Object.entries(PLAY.quests)) {
+    const k = pl.chars.indexOf(MAIN); if (k < 0) continue;
+    const q = byId[DUPS.get(+id) ?? +id];
+    if (!q || q.elite || seen.has(q.id) || ['9', '12', '616'].includes(q.hubKey)) continue;
+    seen.add(q.id);
+    if (pl.order[k] == null) pre.push(q); else if (pl.levels[k] < at57) timed.push({ q, o: pl.order[k], lv: pl.levels[k] });
+  }
+  const push = (hubKey, list, startL, endL, note) => {
+    const quests = list.map(({ q, lv }) => ({ id: q.id, name: q.name, lvl: q.lvl, req: q.req, xp: xpFor(q, lv), est: q.xpEstimated, at: lv, kind: q.kind, ...(q.eliteMark ? { elite: true } : {}), ...(q.played !== undefined ? { played: q.played } : {}) }));
+    segments.push({ ...(note ? { note } : {}), hub: hubKey, cont: contOf(hubKey), name: HUBNAME(hubKey), startL, startPct: 0, endL, endPct: 0, xp: quests.reduce((a, x) => a + x.xp, 0), quests });
+  };
+  // 1) 노스샤이어·엘윈 숲(1~10): 기록 캐릭터가 거치지 않아 퀘스트를 전부 넣는다
+  for (const h of ['9', '12']) { const v = simulateVisit(h); if (v.list.length) commitSegment(v, 1); }
+  // 2) 흑마가 기록(journey) 시작 전에 끝낸 퀘스트: 순서를 알 수 없어 지역별로 묶고 퀘스트 레벨이 낮은 지역부터
+  const first = timed.length ? Math.min(...timed.map(x => x.lv)) : at57;
+  const groups = {};
+  for (const q of pre) if (q.lvl <= first + 3) (groups[q.hubKey] = groups[q.hubKey] || []).push(q);
+  const mean = a => a.reduce((x, q) => x + q.lvl, 0) / a.length;
+  let cur = Math.min(L, first);
+  for (const [h, qs] of Object.entries(groups).sort((a, b) => mean(a[1]) - mean(b[1]))) {
+    qs.sort((a, b) => a.lvl - b.lvl);
+    L = cur; into = 0;
+    const list = qs.map(q => { const lv = Math.min(L, first); gain(Math.round(xpFor(q, L) * (1 + killOf(q)))); return { q, lv }; });
+    const end = Math.max(cur, Math.min(L, first)); push(h, list, cur, end); cur = end;
+  }
+  if (segments.length && timed.length) { segments[segments.length - 1].endL = first; cur = first; }   // 기록 시작 레벨까지 이어 준다
+  // 3) 기록이 있는 구간: 실제 순서 그대로. 4개 미만의 끼어들기는 같은 지역의 가장 가까운 큰 방문에 합친다
+  timed.sort((a, b) => a.o - b.o);
+  let runs = [];
+  for (const x of timed) { const last = runs[runs.length - 1]; if (last && last.h === x.q.hubKey) last.list.push(x); else runs.push({ h: x.q.hubKey, list: [x] }); }
+  for (let i = 0; i < runs.length; i++) {
+    const r0 = runs[i]; if (r0.list.length >= 4 || !r0.list.length) continue;
+    let best = -1;
+    for (let j = 0; j < runs.length; j++) if (j !== i && runs[j].h === r0.h && runs[j].list.length >= 4 && (best < 0 || Math.abs(j - i) < Math.abs(best - i))) best = j;
+    if (best < 0) continue;
+    runs[best].list = best > i ? r0.list.concat(runs[best].list) : runs[best].list.concat(r0.list);
+    r0.list = [];
+  }
+  runs = runs.filter(r0 => r0.list.length);
+  runs.forEach((r0, i) => {
+    const start = Math.max(cur, r0.list[0].lv);
+    const next = runs[i + 1] ? Math.max(start, runs[i + 1].list[0].lv) : at57;
+    push(r0.h, r0.list, start, next); cur = next;
+  });
+  // 4) 57레벨부터 하이잘 산(정한 길 순서대로 전부)
+  L = at57; into = 0;
+  const v = simulateVisit('616'); if (v.list.length) commitSegment(v, 1);
+  AHEAD_NOW = LEVEL_AHEAD; maxTier = 1;
+}
+if (REPLAY) runReplay(); else if (GRAD) runGraduation();
+while (!REPLAY && !GRAD && L < 60) {
   let best = null, usedTier = 1;
   if (BEAMPLAN) {
     const e = BEAMPLAN.shift();
@@ -959,7 +1014,7 @@ for (const o of Object.values(overview)) { o.lv.sort((a, b) => a - b); o.p10 = o
 
 const kinds = {};
 for (const s of segments) for (const q of s.quests) kinds[q.kind] = (kinds[q.kind] || 0) + 1;
-const result = { generatedAt: new Date().toISOString(), played: PLAY ? { characters: PLAY.characters.length, main: MAIN >= 0 } : null, scheduled: !!SETIDS, source: { questieDB: (fs.readFileSync(A + 'QuestieDB/QuestieDB_Forever.toc', 'utf8').match(/## Version: (.+)/) || [])[1] || null },
+const result = { generatedAt: new Date().toISOString(), played: PLAY ? { characters: PLAY.characters.length, main: MAIN >= 0 } : null, replay: REPLAY, scheduled: !!SETIDS, source: { questieDB: (fs.readFileSync(A + 'QuestieDB/QuestieDB_Forever.toc', 'utf8').match(/## Version: (.+)/) || [])[1] || null },
   race: 'human',
   params: { START_LEVEL, LEVEL_AHEAD, TRAVEL_K, KILL: KILL_ALL ?? KILL_BY_KIND.kill, KILL_TALK: KILL_ALL ?? KILL_BY_KIND.talk, KILL_OBJECT: KILL_ALL ?? KILL_BY_KIND.object, MIN_VISIT, DENS: +(process.env.DENS || 0.7), CLVL: +(process.env.CLVL || 6), ITEM_RATE, ITEM_RATE_LOW, OBJ_SPAWNS, DUNGEON_LV },
   travel: (() => { let steps = 0, moves = 0, pv = null; for (const sg of segments) { if (!sg.hub) continue; if (pv !== null && pv !== sg.hub) { steps += geo.dist(pv, sg.hub); moves++; } pv = sg.hub; } return { steps, moves }; })(),

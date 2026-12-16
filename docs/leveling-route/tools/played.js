@@ -44,7 +44,7 @@ chars.forEach((c, ci) => {
   });
   for (const id of c.complete) {      // journey 에 없는(기록 시작 전) 완료 퀘스트도 "했다"로 센다
     const q = quests[id] = quests[id] || { chars: [], levels: [], order: [] };
-    if (!q.chars.includes(ci)) { q.chars.push(ci); }
+    if (!q.chars.includes(ci)) { q.chars.push(ci); q.levels.push(null); q.order.push(null); }   // 자리를 비워 둬야 chars 와 levels/order 가 맞는다
   }
 });
 const out = {
